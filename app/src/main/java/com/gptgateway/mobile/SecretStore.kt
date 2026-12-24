@@ -30,6 +30,17 @@ object SecretStore {
             .setRandomizedEncryptionRequired(true).build())
         return gen.generateKey()
     }
+    fun putSecret(context:Context, name:String, value:String) {
+        context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit()
+            .putString("secret_\u0024name", encrypt(value)).apply()
+    }
+    fun getSecret(context:Context, name:String):String? {
+        val value=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).getString("secret_\u0024name",null) ?: return null
+        return decrypt(value)
+    }
+    fun removeSecret(context:Context, name:String) {
+        context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().remove("secret_\u0024name").apply()
+    }
     private fun encrypt(s:String):String {
         val c=Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE,secretKey())
         return Base64.encodeToString(c.iv+c.doFinal(s.toByteArray()),Base64.NO_WRAP)
