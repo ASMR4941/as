@@ -46,17 +46,19 @@ object ChatGptSessionProvider {
     @Volatile private var lastError: String? = null
     @Volatile private var callbackServer: NanoHTTPD? = null
 
-    fun status(context: Context): ChatGptAccount? = try {
-        val raw = SecretStore.getSecret(context, CREDENTIALS) ?: return null
-        val json = JSONObject(raw)
-        ChatGptAccount(
-            email = json.optString("email"),
-            subject = json.optString("subject"),
-            clientId = json.optString("client_id"),
-            scopes = json.optString("scope").split(" ").filter { it.isNotBlank() }.toSet(),
-            connected = json.optString("access_token").isNotBlank()
-        )
-    } catch (_: Exception) { null }
+    fun status(context: Context): ChatGptAccount? {
+        return try {
+            val raw = SecretStore.getSecret(context, CREDENTIALS) ?: return null
+            val json = JSONObject(raw)
+            ChatGptAccount(
+                email = json.optString("email"),
+                subject = json.optString("subject"),
+                clientId = json.optString("client_id"),
+                scopes = json.optString("scope").split(" ").filter { it.isNotBlank() }.toSet(),
+                connected = json.optString("access_token").isNotBlank()
+            )
+        } catch (_: Exception) { null }
+    }
 
     fun error(): String? = lastError
 
@@ -208,6 +210,12 @@ object ChatGptSessionProvider {
     }
 
     suspend fun refreshModels(context: Context): List<ChatGptModel> = withContext(Dispatchers.IO) {
+        listModelsBlocking(context)
+    }
+
+    fun listModelsBlocking(context: Context): List<ChatGptModel> {
+        val account = status(context) ?: throw IllegalStateException("尚未连接 ChatGPT 账号。")
+        if (!account.canUsePlan) throw IllegalStateException("当前授权没有 ChatGPT Plan 使用权限。")
         val token = validAccessToken(context)
         val connection = URL("$RESOURCE/models").openConnection() as HttpURLConnection
         connection.requestMethod = "GET"
@@ -220,12 +228,18 @@ object ChatGptSessionProvider {
             ?.bufferedReader()?.use { it.readText() }.orEmpty()
         if (status !in 200..299) throw IllegalStateException("模型目录获取失败（HTTP $status）。")
         val array = JSONObject(body).optJSONArray("models") ?: JSONArray()
-        (0 until array.length()).mapNotNull { i ->
+        return (0 until array.length()).mapNotNull { i ->
             val item = array.optJSONObject(i) ?: return@mapNotNull null
             if (item.optString("visibility") != "list") return@mapNotNull null
             val slug = item.optString("slug")
             if (slug.isBlank()) null else ChatGptModel(slug, item.optString("display_name", slug))
         }
+    }
+
+    fun accessTokenForRequest(context: Context): String {
+        val account = status(context) ?: throw IllegalStateException("尚未连接 ChatGPT 账号。")
+        if (!account.canUsePlan) throw IllegalStateException("当前账号未授权 ChatGPT Plan 使用权限。")
+        return validAccessToken(context)
     }
 
     private fun validAccessToken(context: Context): String {
