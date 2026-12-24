@@ -392,8 +392,32 @@ object ChatGptSessionProvider {
     } catch (_: Exception) { null }
 
     fun disconnect(context: Context) {
+        val record = credentialJson(context)
+        val refreshToken = record?.optString("refresh_token").orEmpty()
+        val clientId = record?.optString("client_id").orEmpty()
         SecretStore.removeSecret(context, CREDENTIALS)
         lastError = null
+        if (refreshToken.isBlank() || clientId.isBlank()) return
+        Thread {
+            try {
+                val discovery = URL("$ISSUER/.well-known/openid-configuration")
+                    .openConnection() as HttpURLConnection
+                discovery.connectTimeout = 10000
+                discovery.readTimeout = 10000
+                val body = discovery.inputStream.bufferedReader().use { it.readText() }
+                discovery.disconnect()
+                val endpoint = JSONObject(body).optString("revocation_endpoint")
+                if (endpoint.isBlank()) throw IllegalStateException("OpenID discovery did not publish a revocation endpoint.")
+                val result = postForm(endpoint, linkedMapOf(
+                    "token" to refreshToken,
+                    "token_type_hint" to "refresh_token",
+                    "client_id" to clientId
+                ))
+                if (result.first !in 200..299) throw IllegalStateException("Token revocation returned HTTP ${result.first}.")
+            } catch (_: Exception) {
+                lastError = "本机账号凭证已清除，但未能确认 OpenAI 远程撤销。你也可以在 ChatGPT 设置中断开 GPT Gateway。"
+            }
+        }.start()
     }
 
     private fun hostId(context: Context): String {
