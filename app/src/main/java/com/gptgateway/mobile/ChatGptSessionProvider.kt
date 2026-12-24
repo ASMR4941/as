@@ -7,7 +7,6 @@ import android.net.Uri
 import fi.iki.elonen.NanoHTTPD
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
-import com.auth0.jwk.JwkProviderBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -16,10 +15,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.spec.RSAPublicKeySpec
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 data class ChatGptAccount(
     val email: String,
@@ -46,6 +47,8 @@ object ChatGptSessionProvider {
 
     @Volatile private var lastError: String? = null
     @Volatile private var callbackServer: NanoHTTPD? = null
+    @Volatile private var jwksCache: JSONObject? = null
+    @Volatile private var jwksFetchedAt: Long = 0
 
     fun status(context: Context): ChatGptAccount? {
         return try {
@@ -197,9 +200,15 @@ object ChatGptSessionProvider {
     private fun verifyIdToken(token: String, clientId: String, nonce: String): VerifiedClaims {
         val decoded = JWT.decode(token)
         val kid = decoded.keyId ?: throw IllegalStateException("ID Token 缺少签名密钥标识。")
-        val jwk = JwkProviderBuilder(URL("$ISSUER/.well-known/jwks.json"))
-            .cached(10, 24, TimeUnit.HOURS).build().get(kid)
-        val verifier = JWT.require(Algorithm.RSA256(jwk.publicKey as java.security.interfaces.RSAPublicKey, null))
+        val jwks = loadJwks()
+        val keys = jwks.optJSONArray("keys") ?: throw IllegalStateException("OpenAI JWKS 格式无效。")
+        val key = (0 until keys.length()).mapNotNull { keys.optJSONObject(it) }.firstOrNull { it.optString("kid") == kid }
+            ?: throw IllegalStateException("找不到用于验证 ID Token 的签名密钥。")
+        if (key.optString("kty") != "RSA") throw IllegalStateException("不支持的 ID Token 签名密钥类型。")
+        val modulus = BigInteger(1, Base64.getUrlDecoder().decode(key.getString("n")))
+        val exponent = BigInteger(1, Base64.getUrlDecoder().decode(key.getString("e")))
+        val publicKey = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(modulus, exponent)) as java.security.interfaces.RSAPublicKey
+        val verifier = JWT.require(Algorithm.RSA256(publicKey, null))
             .withIssuer(ISSUER)
             .withAudience(clientId)
             .withClaim("nonce", nonce)
@@ -208,6 +217,18 @@ object ChatGptSessionProvider {
         val claims = verifier.verify(token)
         val subject = claims.subject ?: throw IllegalStateException("ID Token 缺少账号标识。")
         return VerifiedClaims(subject, claims.getClaim("email").asString().orEmpty())
+    }
+
+    private fun loadJwks(): JSONObject {
+        val now = System.currentTimeMillis()
+        val cached = jwksCache
+        if (cached != null && now - jwksFetchedAt < 10 * 60 * 1000L) return cached
+        val connection = URL("$ISSUER/.well-known/jwks.json").openConnection() as HttpURLConnection
+        connection.connectTimeout = 15000
+        connection.readTimeout = 15000
+        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        connection.disconnect()
+        return JSONObject(body).also { jwksCache = it; jwksFetchedAt = now }
     }
 
     suspend fun refreshModels(context: Context): List<ChatGptModel> = withContext(Dispatchers.IO) {
