@@ -321,8 +321,14 @@ object ChatGptSessionProvider {
                                 ?: event.optJSONObject("error")
                             val code = error?.optString("code").orEmpty()
                             val message = when (code) {
-                                "subscription_sharing_usage_limit_exceeded" -> "ChatGPT 订阅共享用量已达到限制，请等待额度恢复。"
-                                "subscription_sharing_usage_unavailable" -> "当前账号或工作区暂不可使用 ChatGPT Plan 接入。"
+                                "subscription_sharing_user_not_eligible" -> "当前账号、工作区或服务策略不允许使用 ChatGPT Plan 接入。"
+                                "subscription_sharing_usage_limit_exceeded" -> "ChatGPT 订阅共享用量已达到限制，请到 ChatGPT Usage 查看。"
+                                "subscription_sharing_usage_unavailable" -> "ChatGPT Plan 用量暂时无法确认，请稍后重试。"
+                                "subscription_sharing_unsupported_capability" -> "当前请求包含 ChatGPT Plan 暂不支持的能力。"
+                                "subscription_sharing_route_not_supported" -> "当前请求路由不受 ChatGPT Plan 接入支持。"
+                                "subscription_sharing_invalid_user" -> "ChatGPT 账号授权上下文无效，请重新登录。"
+                                "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context" -> "ChatGPT Plan 授权范围不足，请检查账号授权。"
+                                "subscription_sharing_user_unavailable" -> "ChatGPT 账号或工作区暂时不可用，请稍后重试。"
                                 else -> error?.optString("message")?.takeIf { it.isNotBlank() }
                                     ?: "Responses API 未能完成本次请求。"
                             }
