@@ -49,7 +49,7 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
                 json(Response.Status.OK, JSONObject().put("object", "list").put("data", JSONArray().put(model)))
             }
         } catch (e: Exception) {
-            error(Response.Status.BAD_GATEWAY, "model_list_failed", safeMessage(e))
+            error(Response.Status.INTERNAL_ERROR, "model_list_failed", safeMessage(e))
         }
     }
 
@@ -71,7 +71,7 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
             if (input.optBoolean("stream", false)) streamChatCompletion(model, responsesInput)
             else completeChatCompletion(model, responsesInput)
         } catch (e: Exception) {
-            error(Response.Status.BAD_GATEWAY, "upstream_error", safeMessage(e))
+            error(Response.Status.INTERNAL_ERROR, "upstream_error", safeMessage(e))
         }
     }
 
