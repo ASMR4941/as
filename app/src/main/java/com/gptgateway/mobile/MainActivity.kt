@@ -55,6 +55,10 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     var modelError by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var signInError by remember { mutableStateOf<String?>(null) }
+    var testPrompt by remember { mutableStateOf("请只回复：GPT Gateway 真实模型连接成功。") }
+    var testResponse by remember { mutableStateOf<String?>(null) }
+    var testError by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
     val context= LocalContext.current
     val scope= rememberCoroutineScope()
     LaunchedEffect(Unit) {
@@ -89,7 +93,25 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                             finally { refreshing=false }
                         }
                     })
-                    2->ConnectionsScreen(apiKey,account,signInError,onSignIn,onDisconnect)
+                    2->ConnectionsScreen(
+                        apiKey,account,signInError,onSignIn,onDisconnect,
+                        testPrompt,testResponse,testError,testing,
+                        onPromptChange={ testPrompt=it },
+                        onTest={
+                            scope.launch {
+                                testing=true; testError=null; testResponse=null
+                                try {
+                                    val catalog=ChatGptSessionProvider.refreshModels(context)
+                                    models=catalog
+                                    val selected=catalog.firstOrNull()?.slug
+                                        ?: throw IllegalStateException("账号模型目录为空，暂时没有可测试的模型。")
+                                    testResponse=ChatGptSessionProvider.testInference(context,selected,testPrompt)
+                                } catch(e:Exception) {
+                                    testError=e.message ?: "真实模型请求失败"
+                                } finally { testing=false }
+                            }
+                        }
+                    )
                     else->SettingsScreen(dark){dark=it}
                 }
             }
@@ -126,7 +148,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         }
     }
     Spacer(Modifier.height(18.dp))
-    InfoCard("模型来源","由 Operit 请求指定","Demo 仅用于未连接真实账号时的本地测试")
+    InfoCard("兼容接口","Demo 模式","ChatGPT Plan 请求在本 App 内直接发起，不转发给第三方客户端")
     InfoCard("请求次数",GatewayState.requests.toString(),"当前进程统计")
 }
 
@@ -149,12 +171,16 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     models.forEach { model -> InfoCard(model.displayName,model.slug,"由当前账号的模型目录返回") }
 }
 
-@Composable private fun ConnectionsScreen(apiKey:String,account:ChatGptAccount?,error:String?,onSignIn:()->Unit,onDisconnect:()->Unit) {
+@Composable private fun ConnectionsScreen(
+    apiKey:String,account:ChatGptAccount?,error:String?,onSignIn:()->Unit,onDisconnect:()->Unit,
+    testPrompt:String,testResponse:String?,testError:String?,testing:Boolean,
+    onPromptChange:(String)->Unit,onTest:()->Unit
+) {
     var reveal by remember { mutableStateOf(false) }
     val clipboard=LocalClipboardManager.current
     Text("连接",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Spacer(Modifier.height(14.dp))
-    InfoCard("Operit Base URL","http://127.0.0.1:${GatewayState.PORT}/v1","本机 OpenAI Compatible 接口")
+    InfoCard("本机兼容接口","http://127.0.0.1:${GatewayState.PORT}/v1","仅 Demo 测试；不会把 ChatGPT Plan 凭证转交给 Operit 等第三方客户端")
     Card(Modifier.fillMaxWidth().padding(bottom=10.dp),shape=RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("本机 API Key",color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -188,6 +214,24 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Button(onClick=onSignIn,modifier=Modifier.fillMaxWidth()){Text("Continue with ChatGPT")}
             }
             if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            if(account.canUsePlan) {
+                HorizontalDivider(Modifier.padding(vertical=12.dp))
+                Text("真实模型连通性测试",fontWeight=FontWeight.SemiBold)
+                Text("请求直接从 GPT Gateway 发往官方 Responses API，不经过 Operit 兼容接口。",
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value=testPrompt,onValueChange=onPromptChange,
+                    modifier=Modifier.fillMaxWidth(),label={Text("测试消息")},
+                    enabled=!testing,singleLine=false,minLines=2
+                )
+                Button(onClick=onTest,enabled=!testing && testPrompt.isNotBlank(),modifier=Modifier.fillMaxWidth()) {
+                    if(testing) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+                    else Icon(Icons.Default.Send,contentDescription=null)
+                    Spacer(Modifier.width(8.dp)); Text(if(testing)"正在请求真实模型…" else "发送真实测试请求")
+                }
+                if(testResponse!=null) InfoCard("真实模型回复",testResponse,"已收到 response.completed")
+                if(testError!=null) Text(testError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            }
             Text("如果 OpenAI 对账号本身强制要求手机号验证，应用不会尝试绕过。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
