@@ -176,6 +176,11 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Text(account.email.ifBlank { "已验证账号" })
                 Text(if(account.canUsePlan)"已获得 ChatGPT Plan 使用授权" else "仅完成身份登录，尚未获得 Plan 使用权限",
                     color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                if(!account.canUsePlan) {
+                    Text("当前仅完成身份登录。重新授权并允许 Plan 使用权限后才能调用真实模型。",
+                        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+                    Button(onClick=onSignIn,modifier=Modifier.fillMaxWidth()){Text("重新授权 Plan 使用权限")}
+                }
                 OutlinedButton(onClick=onDisconnect){Text("断开账号")}
             } else {
                 Text("使用系统浏览器进行官方授权；GPT Gateway 不收集手机号。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
