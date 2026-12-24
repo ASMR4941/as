@@ -214,7 +214,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Button(onClick=onSignIn,modifier=Modifier.fillMaxWidth()){Text("Continue with ChatGPT")}
             }
             if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-            if(account.canUsePlan) {
+            if(account?.canUsePlan == true) {
                 HorizontalDivider(Modifier.padding(vertical=12.dp))
                 Text("真实模型连通性测试",fontWeight=FontWeight.SemiBold)
                 Text("请求直接从 GPT Gateway 发往官方 Responses API，不经过 Operit 兼容接口。",
