@@ -258,6 +258,73 @@ object ChatGptSessionProvider {
         }
     }
 
+
+    suspend fun testInference(context: Context, model: String, prompt: String): String = withContext(Dispatchers.IO) {
+        require(prompt.isNotBlank()) { "测试消息不能为空。" }
+        val token = accessTokenForRequest(context)
+        val connection = URL("$RESOURCE/responses").openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.connectTimeout = 20000
+        connection.readTimeout = 120000
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("Accept", "text/event-stream")
+        val request = JSONObject()
+            .put("model", model)
+            .put("input", JSONArray().put(JSONObject()
+                .put("role", "user")
+                .put("content", prompt)))
+            .put("store", false)
+            .put("stream", true)
+        connection.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
+        val status = connection.responseCode
+        if (status !in 200..299) {
+            val detail = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            connection.disconnect()
+            val code = try { JSONObject(detail).optJSONObject("error")?.optString("code").orEmpty() } catch (_: Exception) { "" }
+            val message = when (code) {
+                "subscription_sharing_usage_limit_exceeded" -> "ChatGPT 订阅共享用量已达到限制，请等待额度恢复。"
+                "subscription_sharing_usage_unavailable" -> "当前账号或工作区暂不可使用 ChatGPT Plan 接入。"
+                else -> "Responses API 请求失败（HTTP $status）：${detail.take(300)}"
+            }
+            throw IllegalStateException(message)
+        }
+        val output = StringBuilder()
+        var completed = false
+        try {
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isBlank() || data == "[DONE]") continue
+                    val event = JSONObject(data)
+                    when (event.optString("type")) {
+                        "response.output_text.delta" -> output.append(event.optString("delta"))
+                        "response.completed" -> completed = true
+                        "response.failed", "response.incomplete", "error" -> {
+                            val error = event.optJSONObject("response")?.optJSONObject("error")
+                                ?: event.optJSONObject("error")
+                            val code = error?.optString("code").orEmpty()
+                            val message = when (code) {
+                                "subscription_sharing_usage_limit_exceeded" -> "ChatGPT 订阅共享用量已达到限制，请等待额度恢复。"
+                                "subscription_sharing_usage_unavailable" -> "当前账号或工作区暂不可使用 ChatGPT Plan 接入。"
+                                else -> error?.optString("message")?.takeIf { it.isNotBlank() }
+                                    ?: "Responses API 未能完成本次请求。"
+                            }
+                            throw IllegalStateException(message)
+                        }
+                    }
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+        if (!completed) throw IllegalStateException("响应流未收到 response.completed，不能视为成功。")
+        output.toString().ifBlank { "(模型完成了请求，但没有返回文本内容。)" }
+    }
+
     fun accessTokenForRequest(context: Context): String {
         val account = status(context) ?: throw IllegalStateException("尚未连接 ChatGPT 账号。")
         if (!account.canUsePlan) throw IllegalStateException("当前账号未授权 ChatGPT Plan 使用权限。")
