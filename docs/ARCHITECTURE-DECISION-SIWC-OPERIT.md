@@ -28,9 +28,11 @@ Therefore:
 - The local `127.0.0.1:8020/v1` endpoint is consequently Demo-only in this branch. Real Plan requests are initiated directly inside GPT Gateway.
 - Operit can use a separately authorized OpenAI Platform API key, or it must implement its own native connected-app authorization and call the supported SIWC route itself. Do not pass GPT Gateway's SIWC bearer token to Operit.
 
-## What the current Operit repository already contains
+## What the current Operit release and repository already contain
 
-The current public `AAswordman/Operit` main branch already has:
+The latest GitHub release currently shown is Operit AI v1.12.2, published 2026-09-18. Its release notes explicitly include an OpenAI Codex OAuth provider, Codex quota queries, and PDF input. So the stable Operit release line already has a Codex login path; this is not something GPT Gateway needs to recreate merely to get a Codex sign-in button.
+
+The current public `AAswordman/Operit` main branch also has:
 - `ApiProviderType.OPENAI_CODEX`
 - a Codex settings/login UI and `CodexAuthManager`
 - token refresh and revoke logic
@@ -48,7 +50,8 @@ That is not the same protocol as the public SIWC open-source direct Responses AP
 
 ## Recommended implementation path
 
-1. Keep this GPT Gateway branch's SIWC account and in-app Responses smoke test. Do not expose the Plan token through the generic compatibility endpoint.
+1. If the user wants Codex inside Operit immediately, update to the official Operit v1.12.2 or later and select its built-in OpenAI Codex provider in model settings. Verify the exact installed version; an older APK may not show the provider.
+2. Keep this GPT Gateway branch's SIWC account and in-app Responses smoke test. Do not expose the Plan token through the generic compatibility endpoint.
 2. Use the current official Operit Codex provider as a separate, independently configured provider only if the user's installed Operit release actually includes it and the user accepts its current endpoint behavior.
 3. If a fully documented SIWC implementation is required inside Operit, integrate the public SIWC flow directly into an Operit build/fork so Operit is the connected application. Do not use GPT Gateway as a token relay.
 4. For Codex agent/runtime features on the user's PC, prefer the official Codex app-server protocol. The documented integration uses a local child process over stdio, JSON-RPC methods such as `initialize`, `thread/start`, `turn/start`, and streaming `item/agentMessage/delta` events. A future mobile remote UI should reach a user-controlled PC bridge over the user's private Tailnet, not expose OAuth tokens or an open public API.
