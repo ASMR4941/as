@@ -18,7 +18,7 @@ class GatewayService:Service() {
             .createNotificationChannel(NotificationChannel("gateway","Gateway service",android.app.NotificationManager.IMPORTANCE_LOW))
         startForeground(1001,notification("Starting local gateway"))
         try {
-            server=GatewayHttpServer().also { it.start(NanoHTTPD.SOCKET_READ_TIMEOUT,false) }
+            server=GatewayHttpServer(this).also { it.start(NanoHTTPD.SOCKET_READ_TIMEOUT,false) }
             GatewayState.running=true
         } catch (_:Exception) { GatewayState.running=false; stopSelf() }
     }
