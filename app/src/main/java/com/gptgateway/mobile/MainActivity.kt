@@ -126,7 +126,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         }
     }
     Spacer(Modifier.height(18.dp))
-    InfoCard("当前模型",if(GatewayState.MODEL=="gpt-gateway-demo") "gpt-gateway-demo" else GatewayState.MODEL,"Demo 尚未替换为真实上游模型")
+    InfoCard("模型来源","由 Operit 请求指定","Demo 仅用于未连接真实账号时的本地测试")
     InfoCard("请求次数",GatewayState.requests.toString(),"当前进程统计")
 }
 
