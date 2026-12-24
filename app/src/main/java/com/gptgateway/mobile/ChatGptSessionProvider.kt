@@ -140,6 +140,7 @@ object ChatGptSessionProvider {
             if (clientId == "dynamic_agent_client") builder.appendQueryParameter("agent_name_hint", "GPT Gateway")
             else {
                 val old = credentialJson(activity)
+                if (existing?.canUsePlan == false) builder.appendQueryParameter("prompt", "consent")
                 if (old?.optString("id_token").isNullOrBlank().not()) {
                     builder.appendQueryParameter("id_token_hint", old!!.optString("id_token"))
                     builder.appendQueryParameter("login_hint", old.optString("email"))
