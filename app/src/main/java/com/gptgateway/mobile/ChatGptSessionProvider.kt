@@ -1,0 +1,295 @@
+package com.gptgateway.mobile
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import fi.iki.elonen.NanoHTTPD
+import com.auth0.jwt.JWT
+import com.auth0.jwt.algorithms.Algorithm
+import com.auth0.jwk.JwkProviderBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+data class ChatGptAccount(
+    val email: String,
+    val subject: String,
+    val clientId: String,
+    val scopes: Set<String>,
+    val connected: Boolean
+) {
+    val canUsePlan: Boolean get() = "chatgpt.tokens.use.direct" in scopes
+}
+
+data class ChatGptModel(val slug: String, val displayName: String)
+
+object ChatGptSessionProvider {
+    private const val PREFS = "chatgpt_session"
+    private const val CREDENTIALS = "credentials"
+    private const val HOST_ID = "host_id"
+    private const val ISSUER = "https://auth.openai.com"
+    private const val RESOURCE = "https://api.openai.com/v1"
+    private const val AUTHORIZE = "$ISSUER/api/accounts/authorize"
+    private const val TOKEN = "$ISSUER/api/accounts/oauth/token"
+    private const val REQUIRED_SCOPE = "chatgpt.tokens.use.direct"
+
+    @Volatile private var lastError: String? = null
+    @Volatile private var callbackServer: NanoHTTPD? = null
+
+    fun status(context: Context): ChatGptAccount? = try {
+        val raw = SecretStore.getSecret(context, CREDENTIALS) ?: return null
+        val json = JSONObject(raw)
+        ChatGptAccount(
+            email = json.optString("email"),
+            subject = json.optString("subject"),
+            clientId = json.optString("client_id"),
+            scopes = json.optString("scope").split(" ").filter { it.isNotBlank() }.toSet(),
+            connected = json.optString("access_token").isNotBlank()
+        )
+    } catch (_: Exception) { null }
+
+    fun error(): String? = lastError
+
+    fun beginSignIn(activity: Activity) {
+        if (callbackServer != null) {
+            lastError = "已有登录流程正在等待浏览器返回。"
+            return
+        }
+        lastError = null
+        val state = randomUrlSafe(32)
+        val nonce = randomUrlSafe(32)
+        val verifier = randomUrlSafe(64)
+        val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
+        )
+        val existing = status(activity)
+        val clientId = existing?.clientId ?: "dynamic_agent_client"
+        val hostId = hostId(activity)
+        val server = object : NanoHTTPD("127.0.0.1", 0) {
+            override fun serve(session: IHTTPSession): Response {
+                if (session.uri != "/auth/callback") return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found")
+                val params = session.parameters.mapValues { it.value.firstOrNull().orEmpty() }
+                val returnedState = params["state"]
+                if (returnedState != state) {
+                    lastError = "授权回调校验失败，请重新尝试。"
+                    callbackServer = null
+                    stop()
+                    return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain", "State validation failed. Return to GPT Gateway.")
+                }
+                val oauthError = params["error"]
+                val code = params["code"]
+                val issuedClientId = params["client_id"] ?: if (clientId != "dynamic_agent_client") clientId else null
+                callbackServer = null
+                stop()
+                if (oauthError != null || code.isNullOrBlank() || issuedClientId.isNullOrBlank()) {
+                    lastError = when {
+                        oauthError == "access_denied" -> "你没有授予 ChatGPT Plan 使用权限。可以重新授权或选择其他 Provider。"
+                        oauthError != null -> "OpenAI 授权未完成：$oauthError"
+                        else -> "授权回调缺少必要参数，未保存账号。"
+                    }
+                    return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain; charset=utf-8", "Authorization was not completed. Return to GPT Gateway.")
+                }
+                if (clientId != "dynamic_agent_client" && issuedClientId != clientId) {
+                    lastError = "授权返回的客户端 ID 与原账号不一致，已拒绝保存。"
+                    return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain; charset=utf-8", "Client mismatch. Return to GPT Gateway.")
+                }
+                Thread {
+                    try {
+                        exchangeAndSave(activity.applicationContext, code, issuedClientId, verifier, nonce, redirectUri)
+                    } catch (e: Exception) {
+                        lastError = e.message?.take(240) ?: "ChatGPT 授权失败。"
+                    }
+                }.start()
+                return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8",
+                    "<html><meta name='viewport' content='width=device-width'><body style='font-family:sans-serif;padding:24px'><h2>授权信息已收到</h2><p>请返回 GPT Gateway。应用正在安全验证账号。</p></body></html>")
+            }
+            lateinit var redirectUri: String
+        }
+        try {
+            server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            val redirectUri = "http://127.0.0.1:${server.listeningPort}/auth/callback"
+            // Store exact callback URI with this server instance for the token exchange.
+            pendingRedirectUri = redirectUri
+            callbackServer = server
+            val builder = Uri.parse(AUTHORIZE).buildUpon()
+                .appendQueryParameter("client_id", clientId)
+                .appendQueryParameter("ext_agent_host_id", hostId)
+                .appendQueryParameter("response_type", "code")
+                .appendQueryParameter("redirect_uri", redirectUri)
+                .appendQueryParameter("scope", "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct")
+                .appendQueryParameter("resource", RESOURCE)
+                .appendQueryParameter("state", state)
+                .appendQueryParameter("nonce", nonce)
+                .appendQueryParameter("code_challenge_method", "S256")
+                .appendQueryParameter("code_challenge", challenge)
+            if (clientId == "dynamic_agent_client") builder.appendQueryParameter("agent_name_hint", "GPT Gateway")
+            else {
+                val old = credentialJson(activity)
+                if (old?.optString("id_token").isNullOrBlank().not()) {
+                    builder.appendQueryParameter("id_token_hint", old!!.optString("id_token"))
+                    builder.appendQueryParameter("login_hint", old.optString("email"))
+                }
+            }
+            activity.startActivity(Intent(Intent.ACTION_VIEW, builder.build()))
+        } catch (e: Exception) {
+            callbackServer?.stop()
+            callbackServer = null
+            lastError = "无法启动系统浏览器授权：${e.message ?: "未知错误"}"
+        }
+    }
+
+    @Volatile private var pendingRedirectUri: String = ""
+
+    private fun exchangeAndSave(context: Context, code: String, clientId: String, verifier: String, nonce: String, redirectUri: String) {
+        val form = linkedMapOf(
+            "grant_type" to "authorization_code",
+            "client_id" to clientId,
+            "code" to code,
+            "code_verifier" to verifier,
+            "redirect_uri" to redirectUri,
+            "resource" to RESOURCE
+        )
+        val response = postForm(TOKEN, form)
+        if (response.first !in 200..299) throw IllegalStateException("Token 交换失败（HTTP ${response.first}）。")
+        val tokens = JSONObject(response.second)
+        val idToken = tokens.optString("id_token")
+        val accessToken = tokens.optString("access_token")
+        if (idToken.isBlank() || accessToken.isBlank()) throw IllegalStateException("授权结果缺少 ID Token 或 Access Token。")
+        val scopes = tokens.optString("scope").split(" ").filter { it.isNotBlank() }.toSet()
+        val claims = verifyIdToken(idToken, clientId, nonce)
+        val previous = credentialJson(context)
+        if (previous != null && previous.optString("client_id") == clientId &&
+            previous.optString("subject").isNotBlank() && previous.optString("subject") != claims.subject) {
+            throw IllegalStateException("登录账号与已保存账号不一致，已拒绝覆盖原凭证。")
+        }
+        val record = JSONObject()
+            .put("email", claims.email)
+            .put("subject", claims.subject)
+            .put("client_id", clientId)
+            .put("id_token", idToken)
+            .put("access_token", accessToken)
+            .put("refresh_token", tokens.optString("refresh_token"))
+            .put("token_type", tokens.optString("token_type", "Bearer"))
+            .put("scope", scopes.joinToString(" "))
+            .put("expires_at", System.currentTimeMillis() / 1000 + tokens.optLong("expires_in", 3600))
+        SecretStore.putSecret(context, CREDENTIALS, record.toString())
+        if (REQUIRED_SCOPE !in scopes) {
+            lastError = "账号身份已验证，但没有授予 ChatGPT Plan 使用权限。请重新授权并允许该权限。"
+        } else {
+            lastError = null
+        }
+    }
+
+    private data class VerifiedClaims(val subject: String, val email: String)
+
+    private fun verifyIdToken(token: String, clientId: String, nonce: String): VerifiedClaims {
+        val decoded = JWT.decode(token)
+        val kid = decoded.keyId ?: throw IllegalStateException("ID Token 缺少签名密钥标识。")
+        val jwk = JwkProviderBuilder(URL("$ISSUER/.well-known/jwks.json"))
+            .cached(10, 24, TimeUnit.HOURS).build().get(kid)
+        val verifier = JWT.require(Algorithm.RSA256(jwk.publicKey as java.security.interfaces.RSAPublicKey, null))
+            .withIssuer(ISSUER)
+            .withAudience(clientId)
+            .withClaim("nonce", nonce)
+            .acceptLeeway(60)
+            .build()
+        val claims = verifier.verify(token)
+        val subject = claims.subject ?: throw IllegalStateException("ID Token 缺少账号标识。")
+        return VerifiedClaims(subject, claims.getClaim("email").asString().orEmpty())
+    }
+
+    suspend fun refreshModels(context: Context): List<ChatGptModel> = withContext(Dispatchers.IO) {
+        val token = validAccessToken(context)
+        val connection = URL("$RESOURCE/models").openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 15000
+        connection.readTimeout = 20000
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("Accept", "application/json")
+        val status = connection.responseCode
+        val body = (if (status in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (status !in 200..299) throw IllegalStateException("模型目录获取失败（HTTP $status）。")
+        val array = JSONObject(body).optJSONArray("models") ?: JSONArray()
+        (0 until array.length()).mapNotNull { i ->
+            val item = array.optJSONObject(i) ?: return@mapNotNull null
+            if (item.optString("visibility") != "list") return@mapNotNull null
+            val slug = item.optString("slug")
+            if (slug.isBlank()) null else ChatGptModel(slug, item.optString("display_name", slug))
+        }
+    }
+
+    private fun validAccessToken(context: Context): String {
+        val record = credentialJson(context) ?: throw IllegalStateException("尚未连接 ChatGPT 账号。")
+        if (record.optLong("expires_at") > System.currentTimeMillis() / 1000 + 60)
+            return record.optString("access_token")
+        val refresh = record.optString("refresh_token")
+        if (refresh.isBlank()) throw IllegalStateException("会话已过期，需要重新登录。")
+        val result = postForm(TOKEN, linkedMapOf(
+            "grant_type" to "refresh_token",
+            "client_id" to record.optString("client_id"),
+            "refresh_token" to refresh,
+            "resource" to RESOURCE
+        ))
+        if (result.first !in 200..299) throw IllegalStateException("ChatGPT 会话续期失败（HTTP ${result.first}），请重新登录。")
+        val updated = JSONObject(result.second)
+        record.put("access_token", updated.optString("access_token"))
+        if (updated.has("refresh_token")) record.put("refresh_token", updated.optString("refresh_token"))
+        record.put("expires_at", System.currentTimeMillis() / 1000 + updated.optLong("expires_in", 3600))
+        if (updated.has("scope")) record.put("scope", updated.optString("scope"))
+        SecretStore.putSecret(context, CREDENTIALS, record.toString())
+        return record.optString("access_token")
+    }
+
+    private fun postForm(url: String, fields: Map<String, String>): Pair<Int, String> {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.connectTimeout = 20000
+        connection.readTimeout = 30000
+        connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        val body = fields.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
+        connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val text = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        connection.disconnect()
+        return code to text
+    }
+
+    private fun credentialJson(context: Context): JSONObject? = try {
+        SecretStore.getSecret(context, CREDENTIALS)?.let { JSONObject(it) }
+    } catch (_: Exception) { null }
+
+    fun disconnect(context: Context) {
+        SecretStore.removeSecret(context, CREDENTIALS)
+        lastError = null
+    }
+
+    private fun hostId(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val existing = prefs.getString(HOST_ID, null)
+        if (existing != null) return existing
+        val value = "urn:uuid:${UUID.randomUUID()}"
+        prefs.edit().putString(HOST_ID, value).apply()
+        return value
+    }
+
+    private fun randomUrlSafe(bytes: Int): String {
+        val data = ByteArray(bytes)
+        SecureRandom().nextBytes(data)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(data)
+    }
+
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+}
