@@ -33,7 +33,7 @@ data class ChatGptAccount(
 
 data class ChatGptModel(val slug: String, val displayName: String)
 
-object ChatGptSessionProvider {
+object ChatGptSessionProvider {\n    private const val CALLBACK_PORT = 1455
     private const val PREFS = "chatgpt_session"
     private const val CREDENTIALS = "credentials"
     private const val HOST_ID = "host_id"
@@ -77,7 +77,7 @@ object ChatGptSessionProvider {
         val existing = status(activity)
         val clientId = existing?.clientId ?: "dynamic_agent_client"
         val hostId = hostId(activity)
-        val server = object : NanoHTTPD("127.0.0.1", 0) {
+        val server = object : NanoHTTPD("127.0.0.1", CALLBACK_PORT) {
             override fun serve(session: IHTTPSession): Response {
                 if (session.uri != "/auth/callback") return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found")
                 val params = session.parameters.mapValues { it.value.firstOrNull().orEmpty() }
@@ -118,7 +118,7 @@ object ChatGptSessionProvider {
         }
         try {
             server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
-            val redirectUri = "http://127.0.0.1:${server.listeningPort}/auth/callback"
+            val redirectUri = "http://127.0.0.1:$CALLBACK_PORT/auth/callback"
             // Store exact callback URI with this server instance for the token exchange.
             pendingRedirectUri = redirectUri
             callbackServer = server
