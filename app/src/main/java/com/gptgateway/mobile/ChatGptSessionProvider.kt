@@ -105,7 +105,7 @@ object ChatGptSessionProvider {
                 }
                 Thread {
                     try {
-                        exchangeAndSave(activity.applicationContext, code, issuedClientId, verifier, nonce, redirectUri)
+                        exchangeAndSave(activity.applicationContext, code, issuedClientId, verifier, nonce, pendingRedirectUri)
                     } catch (e: Exception) {
                         lastError = e.message?.take(240) ?: "ChatGPT 授权失败。"
                     }
@@ -113,7 +113,6 @@ object ChatGptSessionProvider {
                 return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8",
                     "<html><meta name='viewport' content='width=device-width'><body style='font-family:sans-serif;padding:24px'><h2>授权信息已收到</h2><p>请返回 GPT Gateway。应用正在安全验证账号。</p></body></html>")
             }
-            lateinit var redirectUri: String
         }
         try {
             server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
