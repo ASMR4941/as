@@ -33,7 +33,8 @@ data class ChatGptAccount(
 
 data class ChatGptModel(val slug: String, val displayName: String)
 
-object ChatGptSessionProvider {\n    private const val CALLBACK_PORT = 1455
+object ChatGptSessionProvider {
+    private const val CALLBACK_PORT = 1455
     private const val PREFS = "chatgpt_session"
     private const val CREDENTIALS = "credentials"
     private const val HOST_ID = "host_id"
