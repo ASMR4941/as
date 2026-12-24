@@ -140,7 +140,6 @@ object ChatGptSessionProvider {
             if (clientId == "dynamic_agent_client") builder.appendQueryParameter("agent_name_hint", "GPT Gateway")
             else {
                 val old = credentialJson(activity)
-                if (existing?.canUsePlan == false) builder.appendQueryParameter("prompt", "consent")
                 if (old?.optString("id_token").isNullOrBlank().not()) {
                     builder.appendQueryParameter("id_token_hint", old!!.optString("id_token"))
                     builder.appendQueryParameter("login_hint", old.optString("email"))
@@ -265,7 +264,7 @@ object ChatGptSessionProvider {
         return validAccessToken(context)
     }
 
-    private fun validAccessToken(context: Context): String {
+    @Synchronized private fun validAccessToken(context: Context): String {
         val record = credentialJson(context) ?: throw IllegalStateException("尚未连接 ChatGPT 账号。")
         if (record.optLong("expires_at") > System.currentTimeMillis() / 1000 + 60)
             return record.optString("access_token")
@@ -280,7 +279,7 @@ object ChatGptSessionProvider {
         if (result.first !in 200..299) throw IllegalStateException("ChatGPT 会话续期失败（HTTP ${result.first}），请重新登录。")
         val updated = JSONObject(result.second)
         record.put("access_token", updated.optString("access_token"))
-        if (updated.has("refresh_token")) record.put("refresh_token", updated.optString("refresh_token"))
+        if (!updated.optString("refresh_token").isNullOrBlank()) record.put("refresh_token", updated.optString("refresh_token"))
         record.put("expires_at", System.currentTimeMillis() / 1000 + updated.optLong("expires_in", 3600))
         if (updated.has("scope")) record.put("scope", updated.optString("scope"))
         SecretStore.putSecret(context, CREDENTIALS, record.toString())
