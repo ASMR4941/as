@@ -35,8 +35,18 @@ object ProviderStore {
 
     fun save(context: Context, config: OpenAIProviderConfig) {
         val normalized = normalizeBaseUrl(config.baseUrl)
-        require(normalized.startsWith("https://") || normalized.startsWith("http://")) {
-            "Base URL 必须以 http:// 或 https:// 开头。"
+        val uri = try { java.net.URI(normalized) } catch (_: Exception) {
+            throw IllegalArgumentException("Base URL 格式不正确。")
+        }
+        val host = uri.host?.lowercase().orEmpty()
+        val secure = uri.scheme.equals("https", true)
+        val loopbackHttp = uri.scheme.equals("http", true) &&
+            (host == "localhost" || host == "127.0.0.1" || host == "::1")
+        require(secure || loopbackHttp) {
+            "为保护上游 API Key，请使用 HTTPS；仅允许 localhost / 127.0.0.1 使用 HTTP。"
+        }
+        require(uri.userInfo == null && uri.query == null && uri.fragment == null) {
+            "Base URL 不应包含用户名、密码、查询参数或片段。"
         }
         require(config.apiKey.isNotBlank()) { "请填写上游 API Key。" }
         require(config.modelId.isNotBlank()) { "请填写模型 ID。" }
@@ -74,6 +84,36 @@ object ProviderStore {
         return config.takeIf { it.apiKey.isNotBlank() && it.modelId.isNotBlank() }
     }
 
+    suspend fun testChat(context: Context): String = withContext(Dispatchers.IO) {
+        val config = active(context) ?: throw IllegalStateException("请先保存 Provider 配置。")
+        val endpoint = URL("${normalizeBaseUrl(config.baseUrl)}/chat/completions")
+        val connection = endpoint.openConnection() as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 10000
+            connection.readTimeout = 30000
+            connection.doOutput = true
+            connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Accept", "application/json")
+            val payload = JSONObject()
+                .put("model", config.modelId)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "请只回复：连接成功。")))
+                .put("stream", false)
+                .toString().toByteArray(Charsets.UTF_8)
+            connection.setFixedLengthStreamingMode(payload.size)
+            connection.outputStream.use { it.write(payload) }
+            val status = connection.responseCode
+            val body = (if (status in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw IllegalStateException("聊天接口测试失败（HTTP $status）：${safeError(body)}")
+            val choices = JSONObject(body).optJSONArray("choices") ?: JSONArray()
+            val content = choices.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty()
+            if (content.isBlank()) throw IllegalStateException("Provider 已响应，但没有返回可读取的文本内容。")
+            content.take(1200)
+        } finally { connection.disconnect() }
+    }
     suspend fun refreshModels(context: Context): List<ProviderModel> = withContext(Dispatchers.IO) {
         val config = active(context) ?: throw IllegalStateException("请先保存 Provider 配置。")
         val connection = URL("${normalizeBaseUrl(config.baseUrl)}/models").openConnection() as HttpURLConnection
