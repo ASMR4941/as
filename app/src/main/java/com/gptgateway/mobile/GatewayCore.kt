@@ -88,23 +88,34 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
         input.put("model", modelId)
         val payload = input.toString().toByteArray(Charsets.UTF_8)
         connection.setFixedLengthStreamingMode(payload.size)
-        connection.outputStream.use { it.write(payload) }
-        val status = connection.responseCode
-        GatewayState.requests++
-        val stream = input.optBoolean("stream", false) && status in 200..299
-        val source = if (status in 200..299) connection.inputStream else connection.errorStream
-        if (source == null) { connection.disconnect(); return error(Response.Status.INTERNAL_ERROR, "upstream_empty", "Provider 返回了空响应。") }
-        return if (stream) {
-            val wrapped = object : java.io.FilterInputStream(source) {
-                override fun close() { try { super.close() } finally { connection.disconnect() } }
+        try {
+            connection.outputStream.use { it.write(payload) }
+            val status = connection.responseCode
+            GatewayState.requests++
+            val stream = input.optBoolean("stream", false) && status in 200..299
+            val source = if (status in 200..299) connection.inputStream else connection.errorStream
+            if (source == null) {
+                connection.disconnect()
+                return error(Response.Status.INTERNAL_ERROR, "upstream_empty", "Provider 返回了空响应。")
             }
-            newChunkedResponse(Response.Status.OK, "text/event-stream; charset=utf-8", wrapped)
-                .also { it.addHeader("Cache-Control", "no-cache"); it.addHeader("X-Accel-Buffering", "no") }
-        } else {
-            val responseBody = source.use { readBounded(it, MAX_RESPONSE_BYTES) }
+            return if (stream) {
+                val wrapped = object : java.io.FilterInputStream(source) {
+                    override fun close() { try { super.close() } finally { connection.disconnect() } }
+                }
+                newChunkedResponse(Response.Status.OK, "text/event-stream; charset=utf-8", wrapped)
+                    .also { it.addHeader("Cache-Control", "no-cache"); it.addHeader("X-Accel-Buffering", "no") }
+            } else {
+                try {
+                    val responseBody = source.use { readBounded(it, MAX_RESPONSE_BYTES) }
+                    val responseStatus = Response.Status.lookup(status) ?: Response.Status.INTERNAL_ERROR
+                    newFixedLengthResponse(responseStatus, "application/json; charset=utf-8", responseBody)
+                } finally {
+                    connection.disconnect()
+                }
+            }
+        } catch (e: Exception) {
             connection.disconnect()
-            val responseStatus = Response.Status.lookup(status) ?: Response.Status.INTERNAL_ERROR
-            newFixedLengthResponse(responseStatus, "application/json; charset=utf-8", responseBody)
+            throw e
         }
     }
     private fun demoChat(input: JSONObject, model: String): Response {
