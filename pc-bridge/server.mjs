@@ -51,8 +51,11 @@ class EventHub {
       "X-Accel-Buffering": "no"
     });
     res.write(": connected\n\n");
-    const last = Number(req.headers["last-event-id"] || 0);
-    for (const event of this.history) if (event.id > last) this.write(res, event);
+    const cursorHeader = req.headers["last-event-id"];
+    if (cursorHeader !== undefined) {
+      const last = Number(cursorHeader || 0);
+      for (const event of this.history) if (event.id > last) this.write(res, event);
+    }
     this.clients.add(res);
     req.on("close", () => { clearInterval(heartbeat); this.clients.delete(res); });
   }
