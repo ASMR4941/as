@@ -280,150 +280,221 @@ fun ChatWorkspaceScreen(
     }
     LaunchedEffect(rolePrompt) { SecretStore.putSecret(context,"chat_role_prompt",rolePrompt) }
 
-    Text("聊天", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-    Text("本机加密保存对话。ChatGPT Plan 与 API Provider 分开计费、分开授权。",
-        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-    Spacer(Modifier.height(10.dp))
-    Row(horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-        Text("角色卡",style=MaterialTheme.typography.labelLarge)
-        TextButton(onClick={showRoleCard=!showRoleCard}) { Text(if(showRoleCard)"收起设定" else if(rolePrompt.isBlank())"添加角色设定" else "编辑角色设定") }
-    }
-    if(showRoleCard) {
-        OutlinedTextField(value=rolePrompt,onValueChange={rolePrompt=it},modifier=Modifier.fillMaxWidth(),
-            label={Text("系统角色设定")},placeholder={Text("填写角色身份、语气、行为边界与工作方式…")},
-            minLines=3,maxLines=7,enabled=!sending)
-        Text("角色设定仅用于当前应用内聊天，不会作为账号凭证或转发给 PC Bridge。",
-            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    Row(horizontalArrangement = Arrangement.SpaceBetween) {
-        FilterChip(selected=route=="plan",onClick={route="plan"},enabled=account?.canUsePlan==true,label={Text("ChatGPT 账号")})
-        FilterChip(selected=route=="provider",onClick={route="provider"},label={Text("API Provider")})
-        FilterChip(selected=route=="pc",onClick={route="pc"},enabled=PcBridgeStore.token(context).isNotBlank(),label={Text("电脑 Codex")})
-        TextButton(onClick={ messages=emptyList(); ChatHistoryStore.clear(context); error=null }) { Text("清空") }
-    }
-    ChatInfoCard(
-        when(route) { "plan" -> "当前通道：ChatGPT Plan"; "pc" -> "当前通道：电脑 Codex Agent"; else -> "当前通道：API Provider" },
-        when(route) {
-            "plan" -> selectedAccountModel ?: accountModels.firstOrNull()?.slug ?: "需要刷新账号模型"
-            "pc" -> "已配对电脑 · Codex App Server"
-            else -> ProviderStore.active(context)?.modelId ?: "尚未配置"
-        },
-        when(route) {
-            "plan" -> "仅在 GPT Gateway 应用内使用，不向 Operit 或第三方转发"
-            "pc" -> "任务在你的 Windows 电脑执行；命令和文件操作需要明确审批"
-            else -> "使用独立 API Key，按 Provider 自身规则计费"
+    val messageScroll = rememberScrollState()
+    LaunchedEffect(messages.size) { messageScroll.animateScrollTo(messageScroll.maxValue) }
+
+    Column(
+        Modifier.fillMaxSize().padding(horizontal=16.dp, vertical=12.dp),
+        verticalArrangement=Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("聊天",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                Text("选择通道后开始对话",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick={ messages=emptyList(); ChatHistoryStore.clear(context); error=null },enabled=messages.isNotEmpty()) {
+                Text("清空对话")
+            }
         }
-    )
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-        messages.forEach { message ->
-            val mine = message.role=="user"
-            Card(
-                Modifier.fillMaxWidth().padding(vertical=4.dp),
-                shape=RoundedCornerShape(16.dp),
-                colors=CardDefaults.cardColors(containerColor=if(mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(if(mine) "你" else "GPT",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(message.content.ifBlank { "…" })
-                    if(!mine && message.content.isNotBlank()) {
-                        TextButton(onClick={
-                            ttsEngine?.speak(message.content,TextToSpeech.QUEUE_FLUSH,null,message.id)
-                        },enabled=ttsReady) { Text("朗读") }
+
+        Row(
+            modifier=Modifier.fillMaxWidth(),
+            horizontalArrangement=Arrangement.spacedBy(6.dp),
+            verticalAlignment=Alignment.CenterVertically
+        ) {
+            FilterChip(selected=route=="plan",onClick={route="plan"},enabled=account?.canUsePlan==true,label={Text("ChatGPT")})
+            FilterChip(selected=route=="provider",onClick={route="provider"},label={Text("API")})
+            FilterChip(selected=route=="pc",onClick={route="pc"},enabled=PcBridgeStore.token(context).isNotBlank(),label={Text("电脑 Codex")})
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick={showRoleCard=!showRoleCard},contentPadding=PaddingValues(horizontal=6.dp)) {
+                Text(if(showRoleCard)"收起角色卡" else "角色卡")
+            }
+        }
+
+        if(showRoleCard) {
+            OutlinedTextField(
+                value=rolePrompt,onValueChange={rolePrompt=it},modifier=Modifier.fillMaxWidth(),
+                label={Text("系统角色设定")},placeholder={Text("身份、语气、行为边界与工作方式…")},
+                minLines=2,maxLines=4,enabled=!sending
+            )
+            Text("仅作用于应用内 ChatGPT / API 对话；电脑 Codex 使用其自身指令。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        Card(
+            modifier=Modifier.fillMaxWidth(),
+            shape=RoundedCornerShape(14.dp),
+            colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when(route) { "plan"->"ChatGPT 账号"; "pc"->"电脑 Codex"; else->"API Provider" },
+                        style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.SemiBold
+                    )
+                    Text(
+                        when(route) {
+                            "plan"->selectedAccountModel ?: accountModels.firstOrNull()?.slug ?: "请先连接账号并刷新模型"
+                            "pc"->"通过已配对电脑执行任务"
+                            else->ProviderStore.active(context)?.modelId ?: "请先配置 API Provider"
+                        },
+                        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if(route=="pc") Icon(Icons.Default.Computer,contentDescription="电脑通道")
+                else if(route=="plan") Icon(Icons.Default.VerifiedUser,contentDescription="账号通道")
+                else Icon(Icons.Default.Cloud,contentDescription="API 通道")
+            }
+        }
+
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(messageScroll),
+            verticalArrangement=Arrangement.spacedBy(6.dp)
+        ) {
+            if(messages.isEmpty()) {
+                Card(
+                    Modifier.fillMaxWidth().padding(top=20.dp),
+                    colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(22.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Forum,contentDescription=null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(34.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text("准备好开始了",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                        Text(
+                            "选择 ChatGPT、API Provider 或电脑 Codex。输入文字、添加文件或使用语音转写。",
+                            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            messages.forEach { message ->
+                val mine = message.role=="user"
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=if(mine) Arrangement.End else Arrangement.Start) {
+                    Card(
+                        Modifier.fillMaxWidth(if(mine) 0.88f else 0.96f),
+                        shape=RoundedCornerShape(if(mine) 18.dp else 14.dp),
+                        colors=CardDefaults.cardColors(
+                            containerColor=if(mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(Modifier.padding(horizontal=13.dp,vertical=10.dp)) {
+                            Text(if(mine) "你" else "助手",style=MaterialTheme.typography.labelSmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant,fontWeight=FontWeight.SemiBold)
+                            Spacer(Modifier.height(4.dp))
+                            Text(message.content.ifBlank { if(sending) "正在生成…" else "（空回复）" })
+                            if(!mine && message.content.isNotBlank()) {
+                                TextButton(
+                                    onClick={ttsEngine?.speak(message.content,TextToSpeech.QUEUE_FLUSH,null,message.id)},
+                                    enabled=ttsReady,
+                                    contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)
+                                ) { Icon(Icons.Default.VolumeUp,contentDescription=null,modifier=Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("朗读") }
+                            }
+                        }
                     }
                 }
             }
         }
-    }
-    if (attachments.isNotEmpty()) {
-        attachments.forEachIndexed { index, item ->
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("📎 ${item.name}",style=MaterialTheme.typography.bodySmall)
-                TextButton(onClick={attachments=attachments.filterIndexed { i, _ -> i!=index }}) { Text("移除") }
-            }
-        }
-    }
-    pendingPcApproval?.let { approval ->
-        AlertDialog(
-            onDismissRequest={ approvalWaiter?.complete("decline") },
-            title={ Text("电脑操作需要你的批准") },
-            text={ Text(approval.summary) },
-            confirmButton={ Button(onClick={ approvalWaiter?.complete("accept") }) { Text("允许本次操作") } },
-            dismissButton={ TextButton(onClick={ approvalWaiter?.complete("decline") }) { Text("拒绝") } }
-        )
-    }
-    if (error!=null) Text(error!!,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-    OutlinedTextField(
-        value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth(),
-        label={Text("输入消息或语音转写")},placeholder={Text("可以先输入文字、添加文本文件，再一起发送…")},
-        minLines=2,maxLines=5,enabled=!sending
-    )
-    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-        IconButton(onClick={filePicker.launch(arrayOf("text/*","application/json","application/xml","text/csv"))},enabled=!sending) {
-            Icon(Icons.Default.AttachFile,contentDescription="添加文本文件")
-        }
-        IconButton(onClick={
-            val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN")
-                putExtra(RecognizerIntent.EXTRA_PROMPT,"请开始说话")
-            }
-            try { voicePicker.launch(intent) } catch (_:Exception) { error="当前设备没有可用的语音识别服务。" }
-        },enabled=!sending) { Icon(Icons.Default.Mic,contentDescription="语音输入") }
-        if(sending) {
-            OutlinedButton(onClick={MobileChatClient.cancelActive();PcBridgeChatClient.interrupt(context);activeJob?.cancel()},enabled=true) {
-                Icon(Icons.Default.Stop,contentDescription=null); Text("停止")
-            }
-        } else {
-            Button(onClick={
-                val text = buildString {
-                    append(draft.trim())
-                    attachments.forEach { append("\n\n[附件：${it.name}]\n"); append(it.content) }
-                }.trim()
-                if(text.isBlank()) { error="请输入消息或添加文本附件。"; return@Button }
-                val user = ChatMessage(java.util.UUID.randomUUID().toString(),"user",text)
-                val assistant = ChatMessage(java.util.UUID.randomUUID().toString(),"assistant","")
-                val prior = messages + user
-                messages = prior + assistant
-                ChatHistoryStore.save(context,messages)
-                draft=""; attachments=emptyList(); ChatHistoryStore.clearDraft(context); error=null; sending=true
-                activeJob=scope.launch {
-                    try {
-                        var accumulated=""
-                        val onDelta: suspend (String)->Unit = { delta ->
-                            accumulated += delta
-                            messages=messages.map { if(it.id==assistant.id) it.copy(content=accumulated) else it }
-                        }
-                        if(route=="pc") {
-                            PcBridgeChatClient.streamTurn(context,text,onDelta) { approval ->
-                                val waiter=CompletableDeferred<String>()
-                                pendingPcApproval=approval
-                                approvalWaiter=waiter
-                                val decision=waiter.await()
-                                pendingPcApproval=null
-                                approvalWaiter=null
-                                decision
-                            }
-                        } else if(route=="plan") {
-                            val model=selectedAccountModel ?: accountModels.firstOrNull()?.slug
-                                ?: ChatGptSessionProvider.refreshModels(context).firstOrNull()?.slug
-                                ?: throw IllegalStateException("账号模型目录为空，请先在「连接」页面刷新模型。")
-                            onSelectAccountModel(model)
-                            MobileChatClient.streamPlan(context,model,prior,rolePrompt,onDelta)
-                        } else {
-                            MobileChatClient.streamProvider(context,prior,rolePrompt,onDelta)
-                        }
-                        ChatHistoryStore.save(context,messages)
-                    } catch(e:Exception) {
-                        if(e !is kotlinx.coroutines.CancellationException) {
-                            error=e.message ?: "请求失败"
-                            messages=messages.filterNot { it.id==assistant.id }
-                            ChatHistoryStore.save(context,messages)
-                        }
-                    } finally { sending=false; activeJob=null }
+
+        if(attachments.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                attachments.forEachIndexed { index,item ->
+                    AssistChip(
+                        onClick={attachments=attachments.filterIndexed { i,_->i!=index }},
+                        label={Text("${item.name}  ×")},
+                        leadingIcon={Icon(Icons.Default.AttachFile,contentDescription=null)}
+                    )
                 }
-            },enabled=draft.isNotBlank() || attachments.isNotEmpty()) {
-                Icon(Icons.Default.Send,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("发送")
+            }
+        }
+
+        pendingPcApproval?.let { approval ->
+            AlertDialog(
+                onDismissRequest={approvalWaiter?.complete("decline")},
+                title={Text("电脑操作需要你的批准")},
+                text={Text(approval.summary)},
+                confirmButton={Button(onClick={approvalWaiter?.complete("accept")}){Text("允许本次操作")}},
+                dismissButton={TextButton(onClick={approvalWaiter?.complete("decline")}){Text("拒绝")}}
+            )
+        }
+        if(error!=null) {
+            Text(error!!,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+        }
+
+        OutlinedTextField(
+            value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth(),
+            placeholder={Text("发送消息…")},minLines=1,maxLines=4,enabled=!sending,
+            shape=RoundedCornerShape(18.dp)
+        )
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            IconButton(onClick={filePicker.launch(arrayOf("text/*","application/json","application/xml","text/csv"))},enabled=!sending) {
+                Icon(Icons.Default.AttachFile,contentDescription="添加文本文件")
+            }
+            IconButton(onClick={
+                val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT,"请开始说话")
+                }
+                try { voicePicker.launch(intent) } catch (_:Exception) { error="当前设备没有可用的语音识别服务。" }
+            },enabled=!sending) { Icon(Icons.Default.Mic,contentDescription="语音输入") }
+            Spacer(Modifier.weight(1f))
+            if(sending) {
+                OutlinedButton(onClick={MobileChatClient.cancelActive();PcBridgeChatClient.interrupt(context);activeJob?.cancel()}) {
+                    Icon(Icons.Default.Stop,contentDescription=null); Spacer(Modifier.width(5.dp)); Text("停止")
+                }
+            } else {
+                Button(
+                    onClick={
+                        val text=buildString {
+                            append(draft.trim())
+                            attachments.forEach { append("\\n\\n[附件：${it.name}]\\n"); append(it.content) }
+                        }.trim()
+                        if(text.isBlank()) { error="请输入消息或添加文本附件。"; return@Button }
+                        val user=ChatMessage(java.util.UUID.randomUUID().toString(),"user",text)
+                        val assistant=ChatMessage(java.util.UUID.randomUUID().toString(),"assistant","")
+                        val prior=messages+user
+                        messages=prior+assistant
+                        ChatHistoryStore.save(context,messages)
+                        draft="";attachments=emptyList();ChatHistoryStore.clearDraft(context);error=null;sending=true
+                        activeJob=scope.launch {
+                            try {
+                                var accumulated=""
+                                val onDelta:suspend (String)->Unit={delta->
+                                    accumulated+=delta
+                                    messages=messages.map { if(it.id==assistant.id) it.copy(content=accumulated) else it }
+                                }
+                                if(route=="pc") {
+                                    PcBridgeChatClient.streamTurn(context,text,onDelta) { approval->
+                                        val waiter=CompletableDeferred<String>()
+                                        pendingPcApproval=approval;approvalWaiter=waiter
+                                        val decision=waiter.await()
+                                        pendingPcApproval=null;approvalWaiter=null
+                                        decision
+                                    }
+                                } else if(route=="plan") {
+                                    val model=selectedAccountModel ?: accountModels.firstOrNull()?.slug
+                                        ?: ChatGptSessionProvider.refreshModels(context).firstOrNull()?.slug
+                                        ?: throw IllegalStateException("账号模型目录为空，请先在「连接」页面刷新模型。")
+                                    onSelectAccountModel(model)
+                                    MobileChatClient.streamPlan(context,model,prior,rolePrompt,onDelta)
+                                } else {
+                                    MobileChatClient.streamProvider(context,prior,rolePrompt,onDelta)
+                                }
+                                ChatHistoryStore.save(context,messages)
+                            } catch(e:Exception) {
+                                if(e !is kotlinx.coroutines.CancellationException) {
+                                    error=e.message ?: "请求失败"
+                                    messages=messages.filterNot { it.id==assistant.id }
+                                    ChatHistoryStore.save(context,messages)
+                                }
+                            } finally {sending=false;activeJob=null}
+                        }
+                    },
+                    enabled=draft.isNotBlank() || attachments.isNotEmpty(),
+                    shape=RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.Send,contentDescription=null);Spacer(Modifier.width(6.dp));Text("发送")
+                }
             }
         }
     }
