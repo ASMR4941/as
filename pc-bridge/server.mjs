@@ -263,6 +263,14 @@ const server = http.createServer(async (req, res) => {
       saveThreads();
       return json(res, 201, { thread });
     }
+    const resumeMatch = url.pathname.match(/^\/v1\/threads\/([^/]+)\/resume$/);
+    if (req.method === "POST" && resumeMatch) {
+      const thread = threads.find(item => item.id === decodeURIComponent(resumeMatch[1]));
+      if (!thread) return json(res, 404, { error: "thread_not_found" });
+      await codex.ensureStarted();
+      const result = await codex.request("thread/resume", { threadId: thread.id, cwd: thread.cwd });
+      return json(res, 200, result);
+    }
     const turnMatch = url.pathname.match(/^\/v1\/threads\/([^/]+)\/turn$/);
     if (req.method === "POST" && turnMatch) {
       const body = await readBody(req);
