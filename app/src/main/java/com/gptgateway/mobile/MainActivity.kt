@@ -551,10 +551,9 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Button(onClick=onSignIn,modifier=Modifier.fillMaxWidth()){Text("Continue with ChatGPT")}
             }
             if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
-            if(account?.connected==true) {
-                HorizontalDivider(Modifier.padding(vertical=12.dp))
-                Text("COOK · 会话备份与复用",fontWeight=FontWeight.SemiBold)
-                Text("将应用已授权的 ChatGPT 会话制作成加密备份，可在另一台已安装 GPT Gateway 的设备上恢复。备份包含敏感授权凭据，必须设置独立密码；不导出浏览器 Cookie。",
+            HorizontalDivider(Modifier.padding(vertical=12.dp))
+            Text("COOK · 会话备份与复用",fontWeight=FontWeight.SemiBold)
+            Text("将应用已授权的 ChatGPT 会话制作成加密备份，可在另一台已安装 GPT Gateway 的设备上恢复。备份包含敏感授权凭据，必须设置独立密码；不导出浏览器 Cookie。",
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(
                     value=cookPassphrase,onValueChange={cookPassphrase=it},
@@ -564,16 +563,17 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick={exportCookLauncher.launch("gpt-gateway-cook-backup.cook")},
-                        modifier=Modifier.weight(1f),enabled=cookPassphrase.length>=10
+                        modifier=Modifier.weight(1f),enabled=cookPassphrase.length>=10 && account?.connected==true
                     ) { Icon(Icons.Default.FileUpload,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("导出 COOK") }
                     OutlinedButton(
                         onClick={importCookLauncher.launch(arrayOf("application/octet-stream","application/*","*/*"))},
                         modifier=Modifier.weight(1f),enabled=cookPassphrase.length>=10
                     ) { Icon(Icons.Default.FileDownload,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("导入 COOK") }
                 }
-                if(cookMessage!=null) Text(cookMessage!!,style=MaterialTheme.typography.bodySmall,
-                    color=if(cookMessage!!.contains("失败")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            }
+            if(account?.connected!=true) Text("当前没有已连接会话时，可以先导入 COOK 备份，或使用上方官方授权流程登录。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(cookMessage!=null) Text(cookMessage!!,style=MaterialTheme.typography.bodySmall,
+                color=if(cookMessage!!.contains("失败")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if(account?.canUsePlan == true) {
                 HorizontalDivider(Modifier.padding(vertical=12.dp))
                 Text("真实模型连通性测试",fontWeight=FontWeight.SemiBold)
