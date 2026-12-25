@@ -240,7 +240,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                         Text(if(model.id==config.modelId)"当前使用" else "点击设为活动模型",
                             style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if(model.id==config.modelId) Icon(Icons.Default.CheckCircle,color=MaterialTheme.colorScheme.primary,contentDescription="当前模型")
+                    if(model.id==config.modelId) Icon(Icons.Default.CheckCircle,contentDescription="当前模型",tint=MaterialTheme.colorScheme.primary)
                     else TextButton(onClick={onSelectModel(model.id)}) { Text("使用") }
                 }
             }
