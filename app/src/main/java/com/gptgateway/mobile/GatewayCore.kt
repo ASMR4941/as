@@ -36,10 +36,14 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
 
     private fun models(): Response {
         val config = ProviderStore.active(context)
-        val modelId = config?.modelId ?: GatewayState.MODEL
-        val model = JSONObject().put("id", modelId).put("object", "model")
-            .put("created", 0).put("owned_by", config?.name ?: "gpt-gateway-demo")
-        return json(Response.Status.OK, JSONObject().put("object", "list").put("data", JSONArray().put(model)))
+        val ids = if (config == null) listOf(GatewayState.MODEL) else
+            ProviderStore.cachedModels(context).ifEmpty { listOf(config.modelId) }
+        val data = JSONArray()
+        ids.forEach { id ->
+            data.put(JSONObject().put("id", id).put("object", "model")
+                .put("created", 0).put("owned_by", config?.name ?: "gpt-gateway-demo"))
+        }
+        return json(Response.Status.OK, JSONObject().put("object", "list").put("data", data))
     }
 
     private fun chat(session: IHTTPSession): Response {
