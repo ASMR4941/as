@@ -10,6 +10,7 @@ object GatewayState {
     @Volatile var running = false
     @Volatile var requests = 0
     @Volatile var apiKey = ""
+    @Volatile var providerConfigured = false
     const val PORT = 8020
     const val MODEL = "gpt-gateway-demo"
 }
@@ -34,8 +35,10 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
     }
 
     private fun models(): Response {
-        val model = JSONObject().put("id", GatewayState.MODEL).put("object", "model")
-            .put("created", 0).put("owned_by", "gpt-gateway-demo")
+        val config = ProviderStore.active(context)
+        val modelId = config?.modelId ?: GatewayState.MODEL
+        val model = JSONObject().put("id", modelId).put("object", "model")
+            .put("created", 0).put("owned_by", config?.name ?: "gpt-gateway-demo")
         return json(Response.Status.OK, JSONObject().put("object", "list").put("data", JSONArray().put(model)))
     }
 
@@ -44,20 +47,52 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
             val body = HashMap<String, String>()
             session.parseBody(body)
             val input = JSONObject(body["postData"] ?: "{}")
-            val model = input.optString("model", GatewayState.MODEL)
-            if (model != GatewayState.MODEL) {
-                return error(
-                    Response.Status.FORBIDDEN,
-                    "plan_usage_must_use_connected_app",
-                    "ChatGPT Plan access is not exposed as a generic API for third-party clients. Use the connected app directly or configure a separately authorized API provider."
-                )
+            val config = ProviderStore.active(context)
+            if (config == null) {
+                val model = input.optString("model", GatewayState.MODEL)
+                if (model != GatewayState.MODEL) return error(Response.Status.BAD_REQUEST, "provider_not_configured", "请先在「模型」页面配置一个真实的 OpenAI Compatible Provider。")
+                return demoChat(input, model)
             }
-            demoChat(input, model)
+            val requestedModel = input.optString("model", config.modelId)
+            if (requestedModel != config.modelId) return error(Response.Status.BAD_REQUEST, "model_not_configured", "请求的模型未配置。当前活动模型为：${config.modelId}")
+            forwardChat(input, config)
         } catch (e: Exception) {
             error(Response.Status.INTERNAL_ERROR, "gateway_error", safeMessage(e))
         }
     }
 
+    private fun forwardChat(input: JSONObject, config: OpenAIProviderConfig): Response {
+        val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
+        val connection = java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 15000
+        connection.readTimeout = 120000
+        connection.doOutput = true
+        connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("Accept", if (input.optBoolean("stream", false)) "text/event-stream" else "application/json")
+        input.put("model", config.modelId)
+        val payload = input.toString().toByteArray(Charsets.UTF_8)
+        connection.setFixedLengthStreamingMode(payload.size)
+        connection.outputStream.use { it.write(payload) }
+        val status = connection.responseCode
+        GatewayState.requests++
+        val stream = input.optBoolean("stream", false) && status in 200..299
+        val source = if (status in 200..299) connection.inputStream else connection.errorStream
+        if (source == null) { connection.disconnect(); return error(Response.Status.INTERNAL_ERROR, "upstream_empty", "Provider 返回了空响应。") }
+        return if (stream) {
+            val wrapped = object : java.io.FilterInputStream(source) {
+                override fun close() { try { super.close() } finally { connection.disconnect() } }
+            }
+            newChunkedResponse(Response.Status.OK, "text/event-stream; charset=utf-8", wrapped)
+                .also { it.addHeader("Cache-Control", "no-cache"); it.addHeader("X-Accel-Buffering", "no") }
+        } else {
+            val responseBody = source.bufferedReader().use { it.readText() }
+            connection.disconnect()
+            val responseStatus = Response.Status.lookup(status) ?: Response.Status.INTERNAL_ERROR
+            newFixedLengthResponse(responseStatus, "application/json; charset=utf-8", responseBody)
+        }
+    }
     private fun demoChat(input: JSONObject, model: String): Response {
         val messages = input.optJSONArray("messages") ?: JSONArray()
         var prompt = "Hello"
