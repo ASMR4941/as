@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -252,6 +253,8 @@ fun ChatWorkspaceScreen(
     var route by remember { mutableStateOf(if (account?.canUsePlan == true) "plan" else "provider") }
     var error by remember { mutableStateOf<String?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
+    var pendingPcApproval by remember { mutableStateOf<PcBridgeApproval?>(null) }
+    var approvalWaiter by remember { mutableStateOf<CompletableDeferred<String>?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         scope.launch {
@@ -295,14 +298,21 @@ fun ChatWorkspaceScreen(
     Row(horizontalArrangement = Arrangement.SpaceBetween) {
         FilterChip(selected=route=="plan",onClick={route="plan"},enabled=account?.canUsePlan==true,label={Text("ChatGPT 账号")})
         FilterChip(selected=route=="provider",onClick={route="provider"},label={Text("API Provider")})
+        FilterChip(selected=route=="pc",onClick={route="pc"},enabled=PcBridgeStore.token(context).isNotBlank(),label={Text("电脑 Codex")})
         TextButton(onClick={ messages=emptyList(); ChatHistoryStore.clear(context); error=null }) { Text("清空") }
     }
     ChatInfoCard(
-        if (route=="plan") "当前通道：ChatGPT Plan" else "当前通道：API Provider",
-        if (route=="plan") selectedAccountModel ?: accountModels.firstOrNull()?.slug ?: "需要刷新账号模型"
-        else ProviderStore.active(context)?.modelId ?: "尚未配置",
-        if (route=="plan") "仅在 GPT Gateway 应用内使用，不向 Operit 或第三方转发"
-        else "使用独立 API Key，按 Provider 自身规则计费"
+        when(route) { "plan" -> "当前通道：ChatGPT Plan"; "pc" -> "当前通道：电脑 Codex Agent"; else -> "当前通道：API Provider" },
+        when(route) {
+            "plan" -> selectedAccountModel ?: accountModels.firstOrNull()?.slug ?: "需要刷新账号模型"
+            "pc" -> "已配对电脑 · Codex App Server"
+            else -> ProviderStore.active(context)?.modelId ?: "尚未配置"
+        },
+        when(route) {
+            "plan" -> "仅在 GPT Gateway 应用内使用，不向 Operit 或第三方转发"
+            "pc" -> "任务在你的 Windows 电脑执行；命令和文件操作需要明确审批"
+            else -> "使用独立 API Key，按 Provider 自身规则计费"
+        }
     )
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         messages.forEach { message ->
@@ -333,6 +343,15 @@ fun ChatWorkspaceScreen(
             }
         }
     }
+    pendingPcApproval?.let { approval ->
+        AlertDialog(
+            onDismissRequest={ approvalWaiter?.complete("decline") },
+            title={ Text("电脑操作需要你的批准") },
+            text={ Text(approval.summary) },
+            confirmButton={ Button(onClick={ approvalWaiter?.complete("accept") }) { Text("允许本次操作") } },
+            dismissButton={ TextButton(onClick={ approvalWaiter?.complete("decline") }) { Text("拒绝") } }
+        )
+    }
     if (error!=null) Text(error!!,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
     OutlinedTextField(
         value=draft,onValueChange={draft=it},modifier=Modifier.fillMaxWidth(),
@@ -352,7 +371,7 @@ fun ChatWorkspaceScreen(
             try { voicePicker.launch(intent) } catch (_:Exception) { error="当前设备没有可用的语音识别服务。" }
         },enabled=!sending) { Icon(Icons.Default.Mic,contentDescription="语音输入") }
         if(sending) {
-            OutlinedButton(onClick={MobileChatClient.cancelActive();activeJob?.cancel()},enabled=true) {
+            OutlinedButton(onClick={MobileChatClient.cancelActive();PcBridgeChatClient.interrupt(context);activeJob?.cancel()},enabled=true) {
                 Icon(Icons.Default.Stop,contentDescription=null); Text("停止")
             }
         } else {
@@ -370,20 +389,29 @@ fun ChatWorkspaceScreen(
                 draft=""; attachments=emptyList(); ChatHistoryStore.clearDraft(context); error=null; sending=true
                 activeJob=scope.launch {
                     try {
-                        val stream: suspend (suspend (String)->Unit) -> String
-                        if(route=="plan") {
+                        var accumulated=""
+                        val onDelta: suspend (String)->Unit = { delta ->
+                            accumulated += delta
+                            messages=messages.map { if(it.id==assistant.id) it.copy(content=accumulated) else it }
+                        }
+                        if(route=="pc") {
+                            PcBridgeChatClient.streamTurn(context,text,onDelta) { approval ->
+                                val waiter=CompletableDeferred<String>()
+                                pendingPcApproval=approval
+                                approvalWaiter=waiter
+                                val decision=waiter.await()
+                                pendingPcApproval=null
+                                approvalWaiter=null
+                                decision
+                            }
+                        } else if(route=="plan") {
                             val model=selectedAccountModel ?: accountModels.firstOrNull()?.slug
                                 ?: ChatGptSessionProvider.refreshModels(context).firstOrNull()?.slug
                                 ?: throw IllegalStateException("账号模型目录为空，请先在「连接」页面刷新模型。")
                             onSelectAccountModel(model)
-                            stream={ onDelta -> MobileChatClient.streamPlan(context,model,prior,rolePrompt,onDelta) }
+                            MobileChatClient.streamPlan(context,model,prior,rolePrompt,onDelta)
                         } else {
-                            stream={ onDelta -> MobileChatClient.streamProvider(context,prior,rolePrompt,onDelta) }
-                        }
-                        var accumulated=""
-                        stream { delta ->
-                            accumulated += delta
-                            messages=messages.map { if(it.id==assistant.id) it.copy(content=accumulated) else it }
+                            MobileChatClient.streamProvider(context,prior,rolePrompt,onDelta)
                         }
                         ChatHistoryStore.save(context,messages)
                     } catch(e:Exception) {
