@@ -84,17 +84,18 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     MaterialTheme(colorScheme=scheme) {
         Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={
             NavigationBar {
-                listOf("首页","模型","连接","设置").forEachIndexed { i,label ->
+                listOf("聊天","首页","模型","连接","设置").forEachIndexed { i,label ->
                     NavigationBarItem(selected=tab==i,onClick={tab=i},icon={
-                        Icon(when(i){0->Icons.Default.Home;1->Icons.Default.Memory;2->Icons.Default.Hub;else->Icons.Default.Settings},contentDescription=label)
+                        Icon(when(i){0->Icons.Default.Chat;1->Icons.Default.Home;2->Icons.Default.Memory;3->Icons.Default.Hub;else->Icons.Default.Settings},contentDescription=label)
                     },label={Text(label)})
                 }
             }
         }) { padding ->
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
                 when(tab) {
-                    0->HomeScreen(running,onStart,onStop,providerConfig)
-                    1->ModelsScreen(
+                    0->ChatWorkspaceScreen(account,models,selectedChatGptModel){ selectedChatGptModel=it }
+                    1->HomeScreen(running,onStart,onStop,providerConfig)
+                    2->ModelsScreen(
                         providerConfig,providerModels,providerError,providerBusy,providerTestBusy,providerTestResult,
                         onConfigChange={ providerConfig=it },
                         onSave={
@@ -135,7 +136,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                             }
                         }
                     )
-                    2->ConnectionsScreen(
+                    3->ConnectionsScreen(
                         apiKey,providerConfig,account,signInError,onSignIn,onDisconnect,
                         models,selectedChatGptModel,refreshing,modelError,
                         testPrompt,testResponse,testError,testing,
