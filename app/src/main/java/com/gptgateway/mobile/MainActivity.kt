@@ -91,9 +91,13 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 }
             }
         }) { padding ->
-            Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
+            if(tab==0) {
+                Box(Modifier.padding(padding).fillMaxSize()) {
+                    ChatWorkspaceScreen(account,models,selectedChatGptModel){ selectedChatGptModel=it }
+                }
+            } else {
+              Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp, vertical=16.dp)) {
                 when(tab) {
-                    0->ChatWorkspaceScreen(account,models,selectedChatGptModel){ selectedChatGptModel=it }
                     1->HomeScreen(running,onStart,onStop,providerConfig)
                     2->ModelsScreen(
                         providerConfig,providerModels,providerError,providerBusy,providerTestBusy,providerTestResult,
@@ -180,6 +184,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                         }
                     )
                 }
+              }
             }
         }
     }
