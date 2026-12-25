@@ -331,6 +331,8 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Text("ChatGPT 账号",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
                 AssistChip(onClick={},label={Text(if(account?.connected==true)"已连接" else "未连接")})
             }
+            Text("重要：此账号授权仅用于 GPT Gateway 应用内的模型目录与请求测试，不会转交给 Operit。Operit 需要独立的 API Provider，或由 Operit 自身实现官方授权。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(account?.connected==true) {
                 Text(account.email.ifBlank { "已验证账号" })
                 Text(if(account.canUsePlan)"已获得 ChatGPT Plan 使用授权" else "仅完成身份登录，尚未获得 Plan 使用权限",
