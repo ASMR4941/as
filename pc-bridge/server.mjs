@@ -113,8 +113,8 @@ class CodexAppServer {
     try { message = JSON.parse(line); } catch { return; }
     if (Object.hasOwn(message, "id") && Object.hasOwn(message, "method")) {
       const method = String(message.method);
-      if (method.includes("requestApproval") || method === "tool/requestUserInput" ||
-          method === "mcpServer/elicitation/request") {
+      if (method === "item/commandExecution/requestApproval" ||
+          method === "item/fileChange/requestApproval") {
         this.approvals.set(String(message.id), message);
         this.events.publish("approval.required", {
           requestId: String(message.id), method, params: message.params || {}
