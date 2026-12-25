@@ -416,6 +416,10 @@ object ChatGptSessionProvider {
         val record = credentialJson(context)
         val refreshToken = record?.optString("refresh_token").orEmpty()
         val clientId = record?.optString("client_id").orEmpty()
+        if (clientId.isNotBlank()) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(ISSUED_CLIENT_ID, clientId).apply()
+        }
         SecretStore.removeSecret(context, CREDENTIALS)
         lastError = null
         if (refreshToken.isBlank() || clientId.isBlank()) return
