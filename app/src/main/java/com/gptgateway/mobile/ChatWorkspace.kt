@@ -123,16 +123,20 @@ object MobileChatClient {
                 throw IllegalStateException("Provider 请求失败（HTTP $status）：${safeError(detail)}")
             }
             val output = StringBuilder()
+            var completed = false
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 while (true) {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     val line = reader.readLine() ?: break
                     if (!line.startsWith("data:")) continue
                     val data = line.removePrefix("data:").trim()
-                    if (data.isBlank() || data == "[DONE]") continue
+                    if (data.isBlank()) continue
+                    if (data == "[DONE]") { completed = true; continue }
                     val event = JSONObject(data)
                     val choices = event.optJSONArray("choices") ?: continue
-                    val delta = choices.optJSONObject(0)?.optJSONObject("delta")?.optString("content").orEmpty()
+                    val choice = choices.optJSONObject(0)
+                    if (choice?.opt("finish_reason") != null && choice.opt("finish_reason") != JSONObject.NULL) completed = true
+                    val delta = choice?.optJSONObject("delta")?.optString("content").orEmpty()
                     if (delta.isNotEmpty()) {
                         output.append(delta)
                         withContext(kotlinx.coroutines.Dispatchers.Main) { onDelta(delta) }
@@ -141,6 +145,7 @@ object MobileChatClient {
                     if (error != null) throw IllegalStateException(error.optString("message", "Provider 流式请求失败。"))
                 }
             }
+            if (!completed) throw IllegalStateException("Provider 响应流未正常结束，不能视为成功。")
             output.toString().ifBlank { throw IllegalStateException("Provider 未返回任何文本内容。") }
         } finally {
             if(activeConnection===connection) activeConnection=null
@@ -236,9 +241,12 @@ fun ChatWorkspaceScreen(
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) { uris.mapNotNull { readTextAttachment(context, it) } }
-            attachments = attachments + loaded
-            if (loaded.isEmpty() && uris.isNotEmpty()) error = "目前仅支持文本类附件（TXT、Markdown、CSV、JSON 等）。图片、音频和视频会在能力适配后开放。"
+            try {
+                val loaded = withContext(Dispatchers.IO) { uris.mapNotNull { readTextAttachment(context, it) } }
+                if (attachments.size + loaded.size > 6) throw IllegalArgumentException("一次最多添加 6 个文本附件。")
+                attachments = attachments + loaded
+                if (loaded.isEmpty() && uris.isNotEmpty()) error = "目前仅支持文本类附件（TXT、Markdown、CSV、JSON 等）。图片、音频和视频会在能力适配后开放。"
+            } catch(e:Exception) { error=e.message ?: "读取附件失败。" }
         }
     }
     val voicePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
