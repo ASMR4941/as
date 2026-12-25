@@ -16,6 +16,33 @@ object GatewayState {
     const val MODEL = "gpt-gateway-demo"
 }
 
+object GatewayBackend {
+    const val PROVIDER = "provider"
+    const val CHATGPT = "chatgpt"
+    private const val PREFS = "gateway_settings"
+    private const val BACKEND_KEY = "gateway_backend"
+    private const val CHATGPT_MODEL_KEY = "gateway_chatgpt_model"
+
+    fun active(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(BACKEND_KEY, PROVIDER) ?: PROVIDER
+
+    fun select(context: Context, backend: String) {
+        require(backend == PROVIDER || backend == CHATGPT)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(BACKEND_KEY, backend).apply()
+    }
+
+    fun selectedChatGptModel(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(CHATGPT_MODEL_KEY, "").orEmpty()
+
+    fun selectChatGptModel(context: Context, model: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(CHATGPT_MODEL_KEY, model).apply()
+    }
+}
+
 /**
  * A loopback-only OpenAI-compatible gateway.
  *
@@ -31,7 +58,11 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
                 .put("service", "gpt-gateway")
                 .put("port", GatewayState.PORT)
                 .put("provider_configured", provider != null)
-                .put("model", provider?.modelId ?: JSONObject.NULL)
+                .put("chatgpt_account_configured", ChatGptSessionProvider.status(context)?.canUsePlan == true)
+                .put("backend", GatewayBackend.active(context))
+                .put("model", if (GatewayBackend.active(context) == GatewayBackend.CHATGPT)
+                    GatewayBackend.selectedChatGptModel(context).ifBlank { JSONObject.NULL }
+                    else provider?.modelId ?: JSONObject.NULL)
                 .put("api_key_required", GatewayState.requireApiKey))
         }
         if (!session.uri.startsWith("/v1/")) return error(Response.Status.NOT_FOUND, "not_found", "Route not found")
@@ -43,6 +74,24 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
     }
 
     private fun models(): Response {
+        if (GatewayBackend.active(context) == GatewayBackend.CHATGPT) {
+            val account = ChatGptSessionProvider.status(context)
+                ?: return error(Response.Status.SERVICE_UNAVAILABLE, "chatgpt_account_not_connected",
+                    "尚未连接 ChatGPT 账号。")
+            if (!account.canUsePlan) return error(Response.Status.FORBIDDEN, "chatgpt_plan_scope_missing",
+                "当前账号没有授予 ChatGPT Plan 使用权限。")
+            return try {
+                val data = JSONArray()
+                ChatGptSessionProvider.listModelsBlocking(context).forEach { model ->
+                    data.put(JSONObject().put("id", model.slug).put("object", "model")
+                        .put("created", 0).put("owned_by", "chatgpt-account"))
+                }
+                json(Response.Status.OK, JSONObject().put("object", "list").put("data", data))
+            } catch (e: Exception) {
+                error(Response.Status.BAD_GATEWAY, "chatgpt_models_unavailable",
+                    (e.message ?: "ChatGPT 模型目录暂不可用。").take(300))
+            }
+        }
         val config = ProviderStore.active(context)
             ?: return error(Response.Status.SERVICE_UNAVAILABLE, "provider_not_configured",
                 "尚未配置真实的 API Provider。请先在 GPT Gateway 的「模型」页面配置上游服务商。")
@@ -50,7 +99,7 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
         val data = JSONArray()
         ids.forEach { id ->
             data.put(JSONObject().put("id", id).put("object", "model")
-                .put("created", 0).put("owned_by", config?.name ?: "gpt-gateway-demo"))
+                .put("created", 0).put("owned_by", config.name))
         }
         return json(Response.Status.OK, JSONObject().put("object", "list").put("data", data))
     }
@@ -68,6 +117,10 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
                 return error(Response.Status.PAYLOAD_TOO_LARGE, "request_too_large", "请求正文超过 1 MiB 限制。")
             }
             val input = JSONObject(rawBody)
+            if (GatewayBackend.active(context) == GatewayBackend.CHATGPT) {
+                GatewayState.requests++
+                return ChatGptGatewayAdapter.handle(context, input)
+            }
             val config = ProviderStore.active(context)
                 ?: return error(Response.Status.SERVICE_UNAVAILABLE, "provider_not_configured",
                     "尚未配置真实的 API Provider。当前网关不会返回模拟回复，请先在「模型」页面配置上游服务商。")
