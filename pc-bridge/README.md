@@ -21,11 +21,11 @@ A user-controlled Windows-side execution bridge for GPT Gateway. It uses the off
 
 ## Start
 
-Open PowerShell in this directory:
+Double-click `start-bridge.cmd`, or open PowerShell in this directory:
 
 ```powershell
 npm run check
-npm start
+.\\start-bridge.ps1
 ```
 
 The console prints a one-time six-digit pairing code. Keep this window open while the bridge is running. Do not send the pairing code or bearer token to anyone else.
