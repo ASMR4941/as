@@ -369,14 +369,27 @@ object ChatGptSessionProvider {
             "refresh_token" to refresh,
             "resource" to RESOURCE
         ))
-        if (result.first !in 200..299) throw IllegalStateException("ChatGPT 会话续期失败（HTTP ${result.first}），请重新登录。")
+        if (result.first !in 200..299) {
+            val errorCode = try { JSONObject(result.second).optString("error") } catch (_: Exception) { "" }
+            val terminalErrors = setOf("invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused")
+            if (errorCode in terminalErrors) {
+                SecretStore.removeSecret(context, CREDENTIALS)
+                lastError = "ChatGPT 会话已失效，请重新连接账号。原有应用注册已保留。"
+                throw IllegalStateException("ChatGPT 会话已失效，请重新登录。")
+            }
+            throw IllegalStateException("ChatGPT 会话续期失败（HTTP ${result.first}），凭证已保留，请稍后重试。")
+        }
         val updated = JSONObject(result.second)
-        record.put("access_token", updated.optString("access_token"))
-        if (!updated.optString("refresh_token").isNullOrBlank()) record.put("refresh_token", updated.optString("refresh_token"))
+        val newAccessToken = updated.optString("access_token")
+        if (newAccessToken.isBlank()) throw IllegalStateException("会话续期响应缺少 Access Token，已保留原凭证。")
+        record.put("access_token", newAccessToken)
+        val rotatedRefreshToken = updated.optString("refresh_token")
+        if (rotatedRefreshToken.isNotBlank()) record.put("refresh_token", rotatedRefreshToken)
         record.put("expires_at", System.currentTimeMillis() / 1000 + updated.optLong("expires_in", 3600))
         if (updated.has("scope")) record.put("scope", updated.optString("scope"))
         SecretStore.putSecret(context, CREDENTIALS, record.toString())
-        return record.optString("access_token")
+        lastError = null
+        return newAccessToken
     }
 
     private fun postForm(url: String, fields: Map<String, String>): Pair<Int, String> {
