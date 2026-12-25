@@ -48,6 +48,23 @@ However, the current Codex provider implementation is a separate older flow:
 
 That is not the same protocol as the public SIWC open-source direct Responses API flow described above. Its current behavior should be tested against the installed Operit release; do not assume that an APK downloaded earlier contains this provider or that its private backend endpoints have the same support guarantees as the public SIWC route.
 
+## Operit source verification (2026-12-25)
+
+The current public Operit main branch was checked at commit `5311d673a40ab013bec183b727b4ce69e79427b3`; its latest published release is still `v1.12.2` (2026-09-18).
+
+The current source already contains a native `OPENAI_CODEX` provider:
+- `CodexOAuthCoordinator` runs a loopback browser OAuth flow with PKCE and state.
+- `CodexAuthManager` stores encrypted access/refresh tokens, refreshes them under a coroutine Mutex, extracts the ChatGPT account ID, and revokes on logout.
+- `CodexProvider` sends Responses-format requests to `https://chatgpt.com/backend-api/codex/responses` and adds the `ChatGPT-Account-ID` header.
+- Model choices come from the external OpenCode model catalog, not the account-specific public SIWC `GET /v1/models` endpoint.
+- The current OAuth scopes are `openid profile email offline_access`; this is not the public SIWC flow requesting `resource.invoke chatgpt.tokens.use.direct`.
+
+Consequences:
+- If the user's installed Operit build includes this provider, it is the shortest immediate route to test ChatGPT/Codex account-backed inference inside Operit. Confirm the installed version and perform the login directly in Operit; GPT Gateway is not involved in that OAuth session.
+- Do not assume this Codex backend endpoint is a stable public API or equivalent to SIWC. It is an existing Operit implementation using a ChatGPT backend route and should be tested only within Operit's own app/provider.
+- A true SIWC integration for Operit must make Operit itself the connected application: its own registration, host ID, OAuth callback, token storage, model discovery and Responses requests. GPT Gateway must not relay its SIWC token to Operit.
+- The current Operit repository license was also checked. Its current main-branch license is MITNC-1.0 with additional exclusions and carve-outs, and its logo/app icon are expressly excluded. Any fork or copied code must be reviewed against the exact license and file-level notices before redistribution.
+
 ## Recommended implementation path
 
 1. If the user wants Codex inside Operit immediately, update to the official Operit v1.12.2 or later and select its built-in OpenAI Codex provider in model settings. Verify the exact installed version; an older APK may not show the provider.
