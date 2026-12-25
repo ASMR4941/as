@@ -55,6 +55,9 @@ object ChatGptGatewayAdapter {
         } catch (e: UnsupportedOperationException) {
             error(NanoHTTPD.Response.Status.BAD_REQUEST, "unsupported_chat_format",
                 e.message ?: "当前请求包含暂不支持的 Chat Completions 能力。")
+        } catch (e: IllegalArgumentException) {
+            error(NanoHTTPD.Response.Status.BAD_REQUEST, "invalid_request",
+                e.message ?: "请求参数无效。")
         } catch (e: Exception) {
             error(NanoHTTPD.Response.Status.INTERNAL_ERROR, "chatgpt_gateway_error",
                 (e.message ?: "ChatGPT 请求失败。").take(400))
