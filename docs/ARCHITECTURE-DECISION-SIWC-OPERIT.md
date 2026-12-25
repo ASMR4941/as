@@ -25,7 +25,7 @@ SIWC Plan usage is for the connected application and user-authorized activity. O
 Therefore:
 - GPT Gateway may use its own SIWC grant inside GPT Gateway's own UI/features.
 - GPT Gateway must not expose that Plan grant through a generic OpenAI-compatible API for Operit or arbitrary third-party clients.
-- The local `127.0.0.1:8020/v1` endpoint is consequently Demo-only in this branch. Real Plan requests are initiated directly inside GPT Gateway.
+- The local `127.0.0.1:8020/v1` endpoint may use the separately configured OpenAI-compatible Provider (or the clearly labelled Demo fallback). It must never use the GPT Gateway SIWC access/refresh tokens. Real Plan requests are initiated directly inside GPT Gateway.
 - Operit can use a separately authorized OpenAI Platform API key, or it must implement its own native connected-app authorization and call the supported SIWC route itself. Do not pass GPT Gateway's SIWC bearer token to Operit.
 
 ## What the current Operit release and repository already contain
@@ -61,6 +61,6 @@ That is not the same protocol as the public SIWC open-source direct Responses AP
 
 - ChatGPT account login and token storage are implemented in GPT Gateway.
 - A first-party in-app smoke test sends one text prompt directly to the public Responses API with `store:false` and `stream:true`.
-- The model catalog is loaded from the account-specific `/v1/models` endpoint.
-- The local OpenAI-compatible endpoint is restricted to the Demo model and rejects other model IDs with a clear policy error.
+- The model catalog is loaded from the account-specific `/v1/models` endpoint and displayed in the Connections screen for explicit selection.
+- The local OpenAI-compatible endpoint forwards only to a separately configured OpenAI-compatible Provider; without one it serves the clearly labelled Demo model. It rejects unknown model IDs. It never forwards ChatGPT Plan/SIWC credentials.
 - Real account authorization, inference, and Android installation still require the user to run the APK on their own device.
