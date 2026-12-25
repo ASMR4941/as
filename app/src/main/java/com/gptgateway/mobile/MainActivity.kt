@@ -225,8 +225,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         }
     }
     Spacer(Modifier.height(18.dp))
-    InfoCard("上游 Provider",if(provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()) provider.name + " · " + provider.modelId else "尚未配置","在「模型」页面添加 OpenAI Compatible Provider 后即可转发真实请求")
-    InfoCard("请求次数",GatewayState.requests.toString(),"当前进程统计")
+    InfoCard("当前 API Provider",if(provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()) provider.name + " · " + provider.modelId else "尚未配置","API Provider 状态；ChatGPT 账号状态请在连接页面查看。")
 }
 
 @Composable private fun ModelsScreen(
