@@ -51,7 +51,22 @@ object ProviderStore {
 
     fun clear(context: Context) {
         SecretStore.removeSecret(context, CONFIG)
+        SecretStore.removeSecret(context, "provider_model_cache")
         GatewayState.providerConfigured = false
+    }
+
+    fun saveModels(context: Context, models: List<ProviderModel>) {
+        val array = JSONArray()
+        models.forEach { array.put(it.id) }
+        SecretStore.putSecret(context, "provider_model_cache", array.toString())
+    }
+
+    fun cachedModels(context: Context): List<String> {
+        return try {
+            val raw = SecretStore.getSecret(context, "provider_model_cache") ?: return emptyList()
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { array.optString(it).takeIf { id -> id.isNotBlank() } }
+        } catch (_: Exception) { emptyList() }
     }
 
     fun active(context: Context): OpenAIProviderConfig? {
@@ -75,7 +90,7 @@ object ProviderStore {
             val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
             (0 until data.length()).mapNotNull { i ->
                 data.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }?.let(::ProviderModel)
-            }.distinctBy { it.id }.sortedBy { it.id }
+            }.distinctBy { it.id }.sortedBy { it.id }.also { saveModels(context, it) }
         } finally { connection.disconnect() }
     }
 
