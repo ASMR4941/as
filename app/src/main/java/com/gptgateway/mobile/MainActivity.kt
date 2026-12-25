@@ -207,7 +207,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         Column(Modifier.fillMaxWidth().padding(20.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text("Gateway 服务",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
-                AssistChip(onClick={},label={Text(if(running)"运行中" else "已停止")})
+                Text(if(running)"● 运行中" else "○ 已停止",color=if(running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelMedium)
             }
             Text(if(running)"ONLINE" else "OFFLINE",style=MaterialTheme.typography.headlineLarge,color=if(running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,fontWeight=FontWeight.Bold)
             Text("127.0.0.1 · Port 8020",color=MaterialTheme.colorScheme.onSurfaceVariant)
