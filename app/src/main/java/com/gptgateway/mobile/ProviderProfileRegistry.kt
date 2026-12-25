@@ -20,7 +20,7 @@ object ProviderProfileRegistry {
     private const val ACTIVE_ID = "active_provider_id"
 
     fun profiles(context: Context): List<SavedProviderProfile> {
-        val raw = SecretStore.getSecret(context, PROFILES_SECRET)
+        val raw = try { SecretStore.getSecret(context, PROFILES_SECRET) } catch (_: Exception) { null }
         if (!raw.isNullOrBlank()) {
             return try {
                 val array = JSONArray(raw)
@@ -52,6 +52,8 @@ object ProviderProfileRegistry {
             persist(context, listOf(profile))
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(ACTIVE_ID, profile.id).apply()
+            SecretStore.removeSecret(context, "openai_provider_config")
+            SecretStore.removeSecret(context, "provider_model_cache")
             return listOf(profile)
         }
         return emptyList()
