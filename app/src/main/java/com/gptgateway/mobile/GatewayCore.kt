@@ -11,6 +11,7 @@ object GatewayState {
     @Volatile var requests = 0
     @Volatile var apiKey = ""
     @Volatile var providerConfigured = false
+    @Volatile var requireApiKey = true
     const val PORT = 8020
     const val MODEL = "gpt-gateway-demo"
 }
@@ -27,7 +28,8 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
         if (session.uri == "/health" && session.method == Method.GET)
             return json(Response.Status.OK, JSONObject().put("status", "ok").put("port", GatewayState.PORT))
         if (!session.uri.startsWith("/v1/")) return error(Response.Status.NOT_FOUND, "not_found", "Route not found")
-        if ((session.headers["authorization"] ?: "") != "Bearer ${GatewayState.apiKey}")
+        if (GatewayState.requireApiKey && (session.headers["authorization"] ?: "") != "Bearer ${GatewayState.apiKey}")
+            return error(Response.Status.UNAUTHORIZED, "invalid_api_key", "Missing or invalid API key")
             return error(Response.Status.UNAUTHORIZED, "invalid_api_key", "Missing or invalid API key")
         if (session.uri == "/v1/models" && session.method == Method.GET) return models()
         if (session.uri == "/v1/chat/completions" && session.method == Method.POST) return chat(session)
