@@ -20,18 +20,8 @@ data class ProviderModel(val id: String)
 object ProviderStore {
     private const val CONFIG = "openai_provider_config"
 
-    fun load(context: Context): OpenAIProviderConfig {
-        return try {
-            val raw = SecretStore.getSecret(context, CONFIG) ?: return OpenAIProviderConfig()
-            val json = JSONObject(raw)
-            OpenAIProviderConfig(
-                name = json.optString("name", "自定义 Provider"),
-                baseUrl = json.optString("base_url", "https://api.openai.com/v1"),
-                apiKey = json.optString("api_key"),
-                modelId = json.optString("model_id")
-            )
-        } catch (_: Exception) { OpenAIProviderConfig() }
-    }
+    fun load(context: Context): OpenAIProviderConfig =
+        ProviderProfileRegistry.active(context)?.config ?: OpenAIProviderConfig()
 
     fun save(context: Context, config: OpenAIProviderConfig) {
         val normalized = normalizeBaseUrl(config.baseUrl)
@@ -52,37 +42,30 @@ object ProviderStore {
         require(config.apiKey.isNotBlank()) { "请填写上游 API Key。" }
         require(config.modelId.isNotBlank()) { "请填写模型 ID。" }
         val previous = load(context)
-        if (!previous.baseUrl.trimEnd('/').equals(normalized, true) || previous.apiKey.trim() != config.apiKey.trim()) {
-            SecretStore.removeSecret(context, "provider_model_cache")
+        val activeId = ProviderProfileRegistry.activeId(context)
+        if (activeId != null && (!previous.baseUrl.trimEnd('/').equals(normalized, true) ||
+                previous.apiKey.trim() != config.apiKey.trim())) {
+            SecretStore.removeSecret(context, "provider_model_cache_$activeId")
         }
-        val json = JSONObject()
-            .put("name", config.name.trim().ifBlank { "自定义 Provider" })
-            .put("base_url", normalized)
-            .put("api_key", config.apiKey.trim())
-            .put("model_id", config.modelId.trim())
-        SecretStore.putSecret(context, CONFIG, json.toString())
+        ProviderProfileRegistry.saveActive(context, config.copy(
+            baseUrl = normalized,
+            apiKey = config.apiKey.trim(),
+            modelId = config.modelId.trim()
+        ))
         GatewayState.providerConfigured = true
     }
 
     fun clear(context: Context) {
-        SecretStore.removeSecret(context, CONFIG)
-        SecretStore.removeSecret(context, "provider_model_cache")
-        GatewayState.providerConfigured = false
+        ProviderProfileRegistry.removeActive(context)
+        GatewayState.providerConfigured = ProviderProfileRegistry.active(context) != null
     }
 
     fun saveModels(context: Context, models: List<ProviderModel>) {
-        val array = JSONArray()
-        models.forEach { array.put(it.id) }
-        SecretStore.putSecret(context, "provider_model_cache", array.toString())
+        ProviderProfileRegistry.saveModels(context, models)
     }
 
-    fun cachedModels(context: Context): List<String> {
-        return try {
-            val raw = SecretStore.getSecret(context, "provider_model_cache") ?: return emptyList()
-            val array = JSONArray(raw)
-            (0 until array.length()).mapNotNull { array.optString(it).takeIf { id -> id.isNotBlank() } }
-        } catch (_: Exception) { emptyList() }
-    }
+    fun cachedModels(context: Context): List<String> =
+        ProviderProfileRegistry.cachedModels(context)
 
     fun active(context: Context): OpenAIProviderConfig? {
         val config = load(context)
