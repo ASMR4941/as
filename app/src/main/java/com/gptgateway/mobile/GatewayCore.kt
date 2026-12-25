@@ -69,6 +69,7 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
     private fun forwardChat(input: JSONObject, config: OpenAIProviderConfig, modelId: String): Response {
         val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
         val connection = java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection
+        connection.instanceFollowRedirects = false
         connection.requestMethod = "POST"
         connection.connectTimeout = 15000
         connection.readTimeout = 120000
