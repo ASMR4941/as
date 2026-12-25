@@ -362,7 +362,11 @@ object ChatGptSessionProvider {
         if (record.optLong("expires_at") > System.currentTimeMillis() / 1000 + 60)
             return record.optString("access_token")
         val refresh = record.optString("refresh_token")
-        if (refresh.isBlank()) throw IllegalStateException("会话已过期，需要重新登录。")
+        if (refresh.isBlank()) {
+            SecretStore.removeSecret(context, CREDENTIALS)
+            lastError = "ChatGPT 会话已过期且没有可用的续期凭证，请重新连接账号。原有应用注册已保留。"
+            throw IllegalStateException("会话已过期，需要重新登录。")
+        }
         val result = postForm(TOKEN, linkedMapOf(
             "grant_type" to "refresh_token",
             "client_id" to record.optString("client_id"),
