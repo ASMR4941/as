@@ -59,7 +59,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     var models by remember { mutableStateOf<List<ChatGptModel>>(emptyList()) }
     var modelError by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
-    var selectedChatGptModel by remember { mutableStateOf<String?>(null) }
+    var selectedChatGptModel by remember { mutableStateOf<String?>(GatewayBackend.selectedChatGptModel(context).ifBlank { null }) }
     var signInError by remember { mutableStateOf<String?>(null) }
     var testPrompt by remember { mutableStateOf("请只回复：GPT Gateway 真实模型连接成功。") }
     var testResponse by remember { mutableStateOf<String?>(null) }
@@ -126,7 +126,10 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                                 refreshing=true; modelError=null
                                 try {
                                     models=ChatGptSessionProvider.refreshModels(context)
-                                    if(selectedChatGptModel==null || models.none { it.slug==selectedChatGptModel }) selectedChatGptModel=models.firstOrNull()?.slug
+                                    if(selectedChatGptModel==null || models.none { it.slug==selectedChatGptModel }) {
+                                        selectedChatGptModel=models.firstOrNull()?.slug
+                                        selectedChatGptModel?.let { GatewayBackend.selectChatGptModel(context,it) }
+                                    }
                                 } catch(e:Exception) { modelError=e.message ?: "账号模型目录刷新失败" }
                                 finally { refreshing=false }
                             }
