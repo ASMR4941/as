@@ -42,6 +42,7 @@ object ProviderStore {
         val secure = uri.scheme.equals("https", true)
         val loopbackHttp = uri.scheme.equals("http", true) &&
             (host == "localhost" || host == "127.0.0.1" || host == "::1")
+        require(host.isNotBlank()) { "Base URL 必须包含有效主机名。" }
         require(secure || loopbackHttp) {
             "为保护上游 API Key，请使用 HTTPS；仅允许 localhost / 127.0.0.1 使用 HTTP。"
         }
@@ -50,6 +51,10 @@ object ProviderStore {
         }
         require(config.apiKey.isNotBlank()) { "请填写上游 API Key。" }
         require(config.modelId.isNotBlank()) { "请填写模型 ID。" }
+        val previous = load(context)
+        if (!previous.baseUrl.trimEnd('/').equals(normalized, true) || previous.apiKey.trim() != config.apiKey.trim()) {
+            SecretStore.removeSecret(context, "provider_model_cache")
+        }
         val json = JSONObject()
             .put("name", config.name.trim().ifBlank { "自定义 Provider" })
             .put("base_url", normalized)
