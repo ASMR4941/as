@@ -100,6 +100,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                             try {
                                 ProviderStore.save(context,providerConfig)
                                 providerConfig=ProviderStore.load(context)
+                                providerModels=ProviderStore.cachedModels(context).map(::ProviderModel)
                                 providerError="Provider 配置已安全保存。"
                             } catch(e:Exception) { providerError=e.message ?: "保存失败" }
                         },
@@ -126,6 +127,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                                 try {
                                     ProviderStore.save(context,providerConfig)
                                     providerConfig=ProviderStore.load(context)
+                                    providerModels=ProviderStore.cachedModels(context).map(::ProviderModel)
                                     providerTestResult=ProviderStore.testChat(context)
                                 } catch(e:Exception) { providerError=e.message ?: "聊天接口测试失败" }
                                 finally { providerTestBusy=false }
