@@ -233,7 +233,7 @@ fun ChatWorkspaceScreen(
         if (route=="plan") "仅在 GPT Gateway 应用内使用，不向 Operit 或第三方转发"
         else "使用独立 API Key，按 Provider 自身规则计费"
     )
-    Column(Modifier.fillMaxWidth().weight(1f, fill=false).verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         messages.forEach { message ->
             val mine = message.role=="user"
             Card(
@@ -295,7 +295,7 @@ fun ChatWorkspaceScreen(
                 draft=""; attachments=emptyList(); error=null; sending=true
                 activeJob=scope.launch {
                     try {
-                        val stream: suspend ((String)->Unit)->String
+                        val stream: suspend (suspend (String)->Unit) -> String
                         if(route=="plan") {
                             val model=selectedAccountModel ?: accountModels.firstOrNull()?.slug
                                 ?: ChatGptSessionProvider.refreshModels(context).firstOrNull()?.slug
@@ -333,9 +333,17 @@ private fun readTextAttachment(context: Context, uri: Uri): DraftTextAttachment?
         if(cursor.moveToFirst()) cursor.getString(0) else null
     } ?: "attachment.txt"
     val content=context.contentResolver.openInputStream(uri)?.use { input ->
-        val bytes=input.readNBytes(64*1024+1)
-        if(bytes.size>64*1024) throw IllegalArgumentException("附件 $name 超过 64 KiB，请拆分后再添加。")
-        bytes.toString(Charsets.UTF_8)
+        val output=java.io.ByteArrayOutputStream()
+        val buffer=ByteArray(8192)
+        var total=0
+        while(true) {
+            val count=input.read(buffer)
+            if(count<0) break
+            total+=count
+            if(total>64*1024) throw IllegalArgumentException("附件 $name 超过 64 KiB，请拆分后再添加。")
+            output.write(buffer,0,count)
+        }
+        output.toString(Charsets.UTF_8.name())
     } ?: return null
     return DraftTextAttachment(name,content)
 }
