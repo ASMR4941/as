@@ -287,7 +287,7 @@ fun ChatWorkspaceScreen(
     LaunchedEffect(rolePrompt) { SecretStore.putSecret(context,"chat_role_prompt",rolePrompt) }
 
     val messageScroll = rememberScrollState()
-    LaunchedEffect(messages.size) { messageScroll.animateScrollTo(messageScroll.maxValue) }
+    LaunchedEffect(messages.size,messages.lastOrNull()?.content?.length) { messageScroll.animateScrollTo(messageScroll.maxValue) }
 
     Column(
         Modifier.fillMaxSize().padding(horizontal=16.dp, vertical=12.dp),
