@@ -61,7 +61,7 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
                 .put("chatgpt_account_configured", ChatGptSessionProvider.status(context)?.canUsePlan == true)
                 .put("backend", GatewayBackend.active(context))
                 .put("model", if (GatewayBackend.active(context) == GatewayBackend.CHATGPT)
-                    GatewayBackend.selectedChatGptModel(context).ifBlank { JSONObject.NULL }
+                    GatewayBackend.selectedChatGptModel(context).let { if (it.isBlank()) JSONObject.NULL else it }
                     else provider?.modelId ?: JSONObject.NULL)
                 .put("api_key_required", GatewayState.requireApiKey))
         }
@@ -88,7 +88,7 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
                 }
                 json(Response.Status.OK, JSONObject().put("object", "list").put("data", data))
             } catch (e: Exception) {
-                error(Response.Status.BAD_GATEWAY, "chatgpt_models_unavailable",
+                error(Response.Status.INTERNAL_ERROR, "chatgpt_models_unavailable",
                     (e.message ?: "ChatGPT 模型目录暂不可用。").take(300))
             }
         }
