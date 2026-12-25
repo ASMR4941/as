@@ -22,6 +22,7 @@ The first release must be useful for the user's actual flow: configure a provide
 - Provider profiles with friendly names.
 - Add, edit, enable/disable, test, and remove a provider profile.
 - Support OpenAI-compatible upstream settings: provider type, Base URL, API key, and model ID.
+- Local Gateway authentication is configurable: Bearer Key enabled by default, with an optional no-key mode for loopback-only use. Upstream Provider credentials remain required and encrypted.
 - Refresh model catalog from the configured provider where supported.
 - Allow manual model ID entry when discovery is unavailable.
 - Display only real model IDs returned by the provider or explicitly entered by the user. Never invent GPT-6.2, GPT-6.3, limited-time offers, quotas, or entitlements.
