@@ -416,6 +416,46 @@ object ChatGptSessionProvider {
         SecretStore.getSecret(context, CREDENTIALS)?.let { JSONObject(it) }
     } catch (_: Exception) { null }
 
+    fun exportSessionForBackup(context: Context): String {
+        val raw = SecretStore.getSecret(context, CREDENTIALS)
+            ?: throw IllegalStateException("当前没有可备份的 ChatGPT 会话。")
+        val record = JSONObject(raw)
+        if (record.optString("refresh_token").isBlank()) {
+            throw IllegalStateException("当前会话没有可续期凭据，暂不支持便携备份。")
+        }
+        return JSONObject()
+            .put("format", "gpt-gateway-cook")
+            .put("version", 1)
+            .put("created_at", System.currentTimeMillis())
+            .put("session", record)
+            .toString()
+    }
+
+    fun importSessionFromBackup(context: Context, raw: String) {
+        val bundle = JSONObject(raw)
+        require(bundle.optString("format") == "gpt-gateway-cook" && bundle.optInt("version") == 1) {
+            "这不是受支持的 COOK 会话备份文件。"
+        }
+        val record = bundle.optJSONObject("session")
+            ?: throw IllegalArgumentException("备份文件缺少会话数据。")
+        require(record.optString("access_token").isNotBlank() &&
+            record.optString("refresh_token").isNotBlank() &&
+            record.optString("client_id").isNotBlank() &&
+            record.optString("subject").isNotBlank() &&
+            record.optString("id_token").isNotBlank()) {
+            "备份文件不完整，缺少必要的授权凭据。"
+        }
+        val existing = credentialJson(context)
+        if (existing != null && existing.optString("subject").isNotBlank() &&
+            existing.optString("subject") != record.optString("subject")) {
+            throw IllegalStateException("备份账号与当前已连接账号不同。请先断开当前账号，再导入。")
+        }
+        SecretStore.putSecret(context, CREDENTIALS, record.toString())
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(ISSUED_CLIENT_ID, record.optString("client_id")).apply()
+        lastError = null
+    }
+
     fun disconnect(context: Context) {
         val record = credentialJson(context)
         val refreshToken = record?.optString("refresh_token").orEmpty()
