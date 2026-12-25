@@ -38,6 +38,7 @@ object ChatGptSessionProvider {
     private const val PREFS = "chatgpt_session"
     private const val CREDENTIALS = "credentials"
     private const val HOST_ID = "host_id"
+    private const val ISSUED_CLIENT_ID = "issued_client_id"
     private const val ISSUER = "https://auth.openai.com"
     private const val RESOURCE = "https://api.openai.com/v1"
     private const val AUTHORIZE = "$ISSUER/api/accounts/authorize"
@@ -78,7 +79,9 @@ object ChatGptSessionProvider {
             MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
         )
         val existing = status(activity)
-        val clientId = existing?.clientId ?: "dynamic_agent_client"
+        val savedClientId = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(ISSUED_CLIENT_ID, null)
+        val clientId = existing?.clientId ?: savedClientId ?: "dynamic_agent_client"
         val hostId = hostId(activity)
         val server = object : NanoHTTPD("127.0.0.1", 0) {
             override fun serve(session: IHTTPSession): Response {
@@ -108,6 +111,9 @@ object ChatGptSessionProvider {
                     lastError = "授权返回的客户端 ID 与原账号不一致，已拒绝保存。"
                     return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain; charset=utf-8", "Client mismatch. Return to GPT Gateway.")
                 }
+                // Persist registration before exchanging the one-time code.
+                activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(ISSUED_CLIENT_ID, issuedClientId).apply()
                 Thread {
                     try {
                         exchangeAndSave(activity.applicationContext, code, issuedClientId, verifier, nonce, pendingRedirectUri)
@@ -188,6 +194,8 @@ object ChatGptSessionProvider {
             .put("scope", scopes.joinToString(" "))
             .put("expires_at", System.currentTimeMillis() / 1000 + tokens.optLong("expires_in", 3600))
         SecretStore.putSecret(context, CREDENTIALS, record.toString())
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(ISSUED_CLIENT_ID, clientId).apply()
         if (REQUIRED_SCOPE !in scopes) {
             lastError = "账号身份已验证，但没有授予 ChatGPT Plan 使用权限。请重新授权并允许该权限。"
         } else {
