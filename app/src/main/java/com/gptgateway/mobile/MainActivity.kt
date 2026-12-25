@@ -448,6 +448,8 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             Text("如果 OpenAI 对账号本身强制要求手机号验证，应用不会尝试绕过。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    Spacer(Modifier.height(8.dp))
+    PcBridgeConnectionCard()
 }
 
 @Composable private fun SettingsScreen(dark:Boolean,onDark:(Boolean)->Unit,requireApiKey:Boolean,onRequireApiKey:(Boolean)->Unit) {
