@@ -225,8 +225,9 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Text("Gateway 服务",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
                 Text(if(running)"● 运行中" else "○ 已停止",color=if(running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelMedium)
             }
-            Text(if(running)"ONLINE" else "OFFLINE",style=MaterialTheme.typography.headlineLarge,color=if(running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,fontWeight=FontWeight.Bold)
-            Text("127.0.0.1 · Port 8020",color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if(running)"本机网关正在监听" else "启动后即可供本机应用连接",
+                style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("127.0.0.1 · Port 8020",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
                 Button(onClick={if(running) onStop() else onStart()},Modifier.weight(1f),
