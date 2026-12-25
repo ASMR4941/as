@@ -133,7 +133,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                         }
                     )
                     2->ConnectionsScreen(
-                        apiKey,account,signInError,onSignIn,onDisconnect,
+                        apiKey,providerConfig,account,signInError,onSignIn,onDisconnect,
                         testPrompt,testResponse,testError,testing,
                         onPromptChange={ testPrompt=it },
                         onTest={
@@ -270,7 +270,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
 }
 
 @Composable private fun ConnectionsScreen(
-    apiKey:String,account:ChatGptAccount?,error:String?,onSignIn:()->Unit,onDisconnect:()->Unit,
+    apiKey:String,provider:OpenAIProviderConfig,account:ChatGptAccount?,error:String?,onSignIn:()->Unit,onDisconnect:()->Unit,
     testPrompt:String,testResponse:String?,testError:String?,testing:Boolean,
     onPromptChange:(String)->Unit,onTest:()->Unit
 ) {
@@ -279,6 +279,20 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     Text("连接",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Spacer(Modifier.height(14.dp))
     InfoCard("本机兼容接口","http://127.0.0.1:${GatewayState.PORT}/v1","使用已配置的 OpenAI Compatible Provider 转发；ChatGPT Plan 凭证不会转交给第三方")
+    Card(Modifier.fillMaxWidth().padding(bottom=10.dp),shape=RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Operit 连接参数",fontWeight=FontWeight.SemiBold)
+            Text("Base URL  http://127.0.0.1:${GatewayState.PORT}/v1",style=MaterialTheme.typography.bodySmall)
+            Text("模型  ${provider.modelId.ifBlank { GatewayState.MODEL }}",style=MaterialTheme.typography.bodySmall)
+            Text("认证  ${if(GatewayState.requireApiKey) "需要本机 API Key" else "无密钥模式"}",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick={
+                val all = "Base URL: http://127.0.0.1:${GatewayState.PORT}/v1\nAPI Key: ${apiKey}\nModel: ${provider.modelId.ifBlank { GatewayState.MODEL }}"
+                clipboard.setText(AnnotatedString(all))
+            },modifier=Modifier.fillMaxWidth(),enabled=apiKey.isNotBlank()) {
+                Icon(Icons.Default.ContentCopy,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("一键复制 Operit 参数")
+            }
+        }
+    }
     Card(Modifier.fillMaxWidth().padding(bottom=10.dp),shape=RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("本机 API Key",color=MaterialTheme.colorScheme.onSurfaceVariant)
