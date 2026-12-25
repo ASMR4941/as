@@ -187,15 +187,19 @@ object ChatGptGatewayAdapter {
             }
             val response = JSONObject(responseBody)
             val text = extractOutputText(response)
+            val toolCalls = extractFunctionCalls(response)
+            val message = JSONObject().put("role", "assistant")
+                .put("content", if (text.isBlank()) JSONObject.NULL else text)
+            if (toolCalls.length() > 0) message.put("tool_calls", toolCalls)
             val completion = JSONObject()
-                .put("id", response.optString("id").ifBlank { "chatcmpl-${UUID.randomUUID()}" })
+                .put("id", response.optString("id").ifBlank { "chatcmpl-" + UUID.randomUUID() })
                 .put("object", "chat.completion")
                 .put("created", System.currentTimeMillis() / 1000)
                 .put("model", model)
                 .put("choices", JSONArray().put(JSONObject()
                     .put("index", 0)
-                    .put("message", JSONObject().put("role", "assistant").put("content", text))
-                    .put("finish_reason", "stop")))
+                    .put("message", message)
+                    .put("finish_reason", if (toolCalls.length() > 0) "tool_calls" else "stop")))
             val usage = response.optJSONObject("usage")
             if (usage != null) {
                 completion.put("usage", JSONObject()
@@ -319,6 +323,25 @@ object ChatGptGatewayAdapter {
         connection.setFixedLengthStreamingMode(payload.size)
         connection.outputStream.use { it.write(payload) }
         return connection
+    }
+
+    private fun extractFunctionCalls(response: JSONObject): JSONArray {
+        val calls = JSONArray()
+        val output = response.optJSONArray("output") ?: return calls
+        for (index in 0 until output.length()) {
+            val item = output.optJSONObject(index) ?: continue
+            if (item.optString("type") != "function_call") continue
+            val callId = item.optString("call_id")
+            val name = item.optString("name")
+            if (callId.isBlank() || name.isBlank()) continue
+            calls.put(JSONObject()
+                .put("id", callId)
+                .put("type", "function")
+                .put("function", JSONObject()
+                    .put("name", name)
+                    .put("arguments", item.optString("arguments", "{}"))))
+        }
+        return calls
     }
 
     private fun extractOutputText(response: JSONObject): String {
