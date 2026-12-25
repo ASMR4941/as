@@ -48,9 +48,17 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
 
     private fun chat(session: IHTTPSession): Response {
         return try {
+            val declaredLength = session.headers["content-length"]?.toLongOrNull()
+            if (declaredLength != null && declaredLength > MAX_REQUEST_BYTES) {
+                return error(Response.Status.PAYLOAD_TOO_LARGE, "request_too_large", "请求正文超过 1 MiB 限制。")
+            }
             val body = HashMap<String, String>()
             session.parseBody(body)
-            val input = JSONObject(body["postData"] ?: "{}")
+            val rawBody = body["postData"] ?: "{}"
+            if (rawBody.toByteArray(Charsets.UTF_8).size > MAX_REQUEST_BYTES) {
+                return error(Response.Status.PAYLOAD_TOO_LARGE, "request_too_large", "请求正文超过 1 MiB 限制。")
+            }
+            val input = JSONObject(rawBody)
             val config = ProviderStore.active(context)
             if (config == null) {
                 val model = input.optString("model", GatewayState.MODEL)
@@ -93,7 +101,7 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
             newChunkedResponse(Response.Status.OK, "text/event-stream; charset=utf-8", wrapped)
                 .also { it.addHeader("Cache-Control", "no-cache"); it.addHeader("X-Accel-Buffering", "no") }
         } else {
-            val responseBody = source.bufferedReader().use { it.readText() }
+            val responseBody = source.use { readBounded(it, MAX_RESPONSE_BYTES) }
             connection.disconnect()
             val responseStatus = Response.Status.lookup(status) ?: Response.Status.INTERNAL_ERROR
             newFixedLengthResponse(responseStatus, "application/json; charset=utf-8", responseBody)
@@ -132,7 +140,26 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
             .put("model", model).put("choices", JSONArray().put(JSONObject().put("index", 0)
                 .put("delta", delta).put("finish_reason", finish)))
 
+    private fun readBounded(input: java.io.InputStream, maxBytes: Int): String {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            if (total > maxBytes) throw IllegalStateException("Provider 响应超过 8 MiB 限制。")
+            output.write(buffer, 0, count)
+        }
+        return output.toString(Charsets.UTF_8.name())
+    }
+
     private fun safeMessage(e: Exception): String = (e.message ?: "Request failed").take(500)
+
+    companion object {
+        private const val MAX_REQUEST_BYTES = 1024 * 1024
+        private const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+    }
 
     private fun json(status: Response.IStatus, value: JSONObject): Response =
         newFixedLengthResponse(status, "application/json; charset=utf-8", value.toString())
