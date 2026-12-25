@@ -204,10 +204,13 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     models:List<ProviderModel>,
     error:String?,
     busy:Boolean,
+    testBusy:Boolean,
+    testResult:String?,
     onConfigChange:(OpenAIProviderConfig)->Unit,
     onSave:()->Unit,
     onRefresh:()->Unit,
-    onSelectModel:(String)->Unit
+    onSelectModel:(String)->Unit,
+    onTestProvider:()->Unit
 ) {
     Text("模型与 Provider",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Text("配置一个 OpenAI Compatible 上游，让本机网关转发真实请求。",
@@ -231,13 +234,18 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 enabled=config.baseUrl.isNotBlank() && config.apiKey.isNotBlank() && config.modelId.isNotBlank()) {
                 Icon(Icons.Default.Save,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("保存 Provider")
             }
-            OutlinedButton(onClick=onRefresh,modifier=Modifier.fillMaxWidth(),enabled=!busy && config.apiKey.isNotBlank() && config.baseUrl.isNotBlank()) {
+            OutlinedButton(onClick=onRefresh,modifier=Modifier.fillMaxWidth(),enabled=!busy && !testBusy && config.apiKey.isNotBlank() && config.baseUrl.isNotBlank()) {
                 if(busy) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
                 else Icon(Icons.Default.Refresh,contentDescription=null)
-                Spacer(Modifier.width(6.dp)); Text(if(busy)"正在读取模型…" else "测试连接并刷新模型")
+                Spacer(Modifier.width(6.dp)); Text(if(busy)"正在读取模型…" else "测试认证并刷新模型")
             }
-            if(error!=null) Text(error,color=if(error.contains("已") || error.contains("成功")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick=onTestProvider,modifier=Modifier.fillMaxWidth(),enabled=!busy && !testBusy && config.apiKey.isNotBlank() && config.modelId.isNotBlank()) {
+                if(testBusy) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                else Icon(Icons.Default.Send,contentDescription=null)
+                Spacer(Modifier.width(6.dp)); Text(if(testBusy)"正在发送真实测试请求…" else "测试真实聊天请求")
+            }
+            if(testResult!=null) Text("聊天测试成功：$testResult",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodySmall)
+            if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
         }
     }
     Spacer(Modifier.height(14.dp))
