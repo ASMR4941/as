@@ -35,8 +35,11 @@ import java.net.URL
 data class ChatMessage(val id: String, val role: String, val content: String)
 data class DraftTextAttachment(val name: String, val content: String)
 
+data class StoredChatDraft(val text: String, val attachments: List<DraftTextAttachment>)
+
 object ChatHistoryStore {
     private const val HISTORY = "mobile_chat_history_v1"
+    private const val DRAFT = "mobile_chat_draft_v1"
 
     fun load(context: Context): List<ChatMessage> = try {
         val raw = SecretStore.getSecret(context, HISTORY) ?: return emptyList()
@@ -59,10 +62,35 @@ object ChatHistoryStore {
         SecretStore.putSecret(context, HISTORY, array.toString())
     }
 
-    fun clear(context: Context) = SecretStore.removeSecret(context, HISTORY)
+    fun loadDraft(context: Context): StoredChatDraft = try {
+        val raw=SecretStore.getSecret(context,DRAFT) ?: return StoredChatDraft("",emptyList())
+        val json=JSONObject(raw)
+        val array=json.optJSONArray("attachments") ?: JSONArray()
+        val files=(0 until array.length()).mapNotNull { i ->
+            val item=array.optJSONObject(i) ?: return@mapNotNull null
+            DraftTextAttachment(item.optString("name"),item.optString("content"))
+        }
+        StoredChatDraft(json.optString("text"),files)
+    } catch (_:Exception) { StoredChatDraft("",emptyList()) }
+
+    fun saveDraft(context: Context, draft: StoredChatDraft) {
+        val files=JSONArray()
+        draft.attachments.forEach { files.put(JSONObject().put("name",it.name).put("content",it.content)) }
+        SecretStore.putSecret(context,DRAFT,JSONObject().put("text",draft.text).put("attachments",files).toString())
+    }
+
+    fun clearDraft(context: Context) = SecretStore.removeSecret(context,DRAFT)
+    fun clear(context: Context) {
+        SecretStore.removeSecret(context,HISTORY)
+        clearDraft(context)
+    }
 }
 
 object MobileChatClient {
+    @Volatile private var activeConnection: HttpURLConnection? = null
+
+    fun cancelActive() { activeConnection?.disconnect() }
+
     suspend fun streamProvider(
         context: Context,
         messages: List<ChatMessage>,
@@ -72,6 +100,7 @@ object MobileChatClient {
             ?: throw IllegalStateException("请先在「模型」页面配置并测试一个 API Provider。")
         val endpoint = URL(config.baseUrl.trimEnd('/') + "/chat/completions")
         val connection = endpoint.openConnection() as HttpURLConnection
+        activeConnection=connection
         try {
             connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
@@ -113,6 +142,7 @@ object MobileChatClient {
             }
             output.toString().ifBlank { throw IllegalStateException("Provider 未返回任何文本内容。") }
         } finally {
+            if(activeConnection===connection) activeConnection=null
             connection.disconnect()
         }
     }
@@ -128,6 +158,7 @@ object MobileChatClient {
         messages.forEach { input.put(JSONObject().put("role", it.role).put("content", it.content)) }
         val request = JSONObject().put("model", model).put("input", input).put("store", false).put("stream", true)
         val connection = URL("https://api.openai.com/v1/responses").openConnection() as HttpURLConnection
+        activeConnection=connection
         try {
             connection.requestMethod = "POST"
             connection.doOutput = true
@@ -174,6 +205,7 @@ object MobileChatClient {
             if (!completed) throw IllegalStateException("响应流未收到 response.completed，不能视为成功。")
             output.toString().ifBlank { "(模型完成了请求，但没有返回文本内容。)" }
         } finally {
+            if(activeConnection===connection) activeConnection=null
             connection.disconnect()
         }
     }
@@ -193,8 +225,9 @@ fun ChatWorkspaceScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var messages by remember { mutableStateOf(ChatHistoryStore.load(context)) }
-    var draft by remember { mutableStateOf("") }
-    var attachments by remember { mutableStateOf(emptyList<DraftTextAttachment>()) }
+    val initialDraft=remember { ChatHistoryStore.loadDraft(context) }
+    var draft by remember { mutableStateOf(initialDraft.text) }
+    var attachments by remember { mutableStateOf(initialDraft.attachments) }
     var sending by remember { mutableStateOf(false) }
     var route by remember { mutableStateOf(if (account?.canUsePlan == true) "plan" else "provider") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -214,6 +247,10 @@ fun ChatWorkspaceScreen(
 
     LaunchedEffect(Unit) {
         if (messages.isEmpty()) messages = ChatHistoryStore.load(context)
+    }
+    LaunchedEffect(draft,attachments) {
+        kotlinx.coroutines.delay(350)
+        ChatHistoryStore.saveDraft(context,StoredChatDraft(draft,attachments))
     }
 
     Text("聊天", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -277,7 +314,7 @@ fun ChatWorkspaceScreen(
         },enabled=!sending) { Icon(Icons.Default.Mic,contentDescription="语音输入") }
         Spacer(Modifier.weight(1f))
         if(sending) {
-            OutlinedButton(onClick={activeJob?.cancel()},enabled=true) {
+            OutlinedButton(onClick={MobileChatClient.cancelActive();activeJob?.cancel()},enabled=true) {
                 Icon(Icons.Default.Stop,contentDescription=null); Text("停止")
             }
         } else {
@@ -292,7 +329,7 @@ fun ChatWorkspaceScreen(
                 val prior = messages + user
                 messages = prior + assistant
                 ChatHistoryStore.save(context,messages)
-                draft=""; attachments=emptyList(); error=null; sending=true
+                draft=""; attachments=emptyList(); ChatHistoryStore.clearDraft(context); error=null; sending=true
                 activeJob=scope.launch {
                     try {
                         val stream: suspend (suspend (String)->Unit) -> String
