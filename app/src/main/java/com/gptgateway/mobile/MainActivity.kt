@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -59,7 +60,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     var models by remember { mutableStateOf<List<ChatGptModel>>(emptyList()) }
     var modelError by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
-    var selectedChatGptModel by remember { mutableStateOf<String?>(null) }
+    var selectedChatGptModel by remember { mutableStateOf<String?>(GatewayBackend.selectedChatGptModel(context).ifBlank { null }) }
     var signInError by remember { mutableStateOf<String?>(null) }
     var testPrompt by remember { mutableStateOf("请只回复：GPT Gateway 真实模型连接成功。") }
     var testResponse by remember { mutableStateOf<String?>(null) }
@@ -117,7 +118,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             } else {
               Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp, vertical=16.dp)) {
                 when(tab) {
-                    1->HomeScreen(running,onStart,onStop,providerConfig)
+                    1->HomeScreen(running,onStart,onStop,providerConfig,apiKey,requireApiKey,account,models,selectedChatGptModel)
                     2->ModelsScreen(
                         providerConfig,providerModels,providerError,providerBusy,providerTestBusy,providerTestResult,
                         account,models,selectedChatGptModel,refreshing,modelError,
@@ -126,12 +127,15 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                                 refreshing=true; modelError=null
                                 try {
                                     models=ChatGptSessionProvider.refreshModels(context)
-                                    if(selectedChatGptModel==null || models.none { it.slug==selectedChatGptModel }) selectedChatGptModel=models.firstOrNull()?.slug
+                                    if(selectedChatGptModel==null || models.none { it.slug==selectedChatGptModel }) {
+                                        selectedChatGptModel=models.firstOrNull()?.slug
+                                        selectedChatGptModel?.let { GatewayBackend.selectChatGptModel(context,it) }
+                                    }
                                 } catch(e:Exception) { modelError=e.message ?: "账号模型目录刷新失败" }
                                 finally { refreshing=false }
                             }
                         },
-                        onSelectAccountModel={ selectedChatGptModel=it },
+                        onSelectAccountModel={ selectedChatGptModel=it; GatewayBackend.selectChatGptModel(context,it) },
                         onConfigChange={ providerConfig=it },
                         onSave={
                             try {
@@ -211,10 +215,16 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     }
 }
 
-@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit,provider:OpenAIProviderConfig) {
+@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit,provider:OpenAIProviderConfig,apiKey:String,requireApiKey:Boolean,account:ChatGptAccount?,accountModels:List<ChatGptModel>,selectedAccountModel:String?) {
     val clipboard=LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     val address="http://127.0.0.1:${GatewayState.PORT}/v1"
+    val context=LocalContext.current
+    var backend by remember { mutableStateOf(GatewayBackend.active(context)) }
+    val chatGptReady = account?.canUsePlan == true && selectedAccountModel?.isNotBlank() == true
+    val usingChatGpt = backend == GatewayBackend.CHATGPT
+    val configured = if(usingChatGpt) chatGptReady else provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()
+    val modelLabel = if(usingChatGpt) selectedAccountModel.orEmpty() else provider.modelId
     Text("GPT Gateway",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Text("MOBILE AI GATEWAY",color=MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(20.dp))
@@ -241,7 +251,47 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         }
     }
     Spacer(Modifier.height(18.dp))
-    InfoCard("当前 API Provider",if(provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()) provider.name + " · " + provider.modelId else "尚未配置","API Provider 状态；ChatGPT 账号状态请在连接页面查看。")
+    InfoCard("当前上游",if(configured) (if(usingChatGpt) "ChatGPT 账号 · " else provider.name + " · ") + modelLabel else if(usingChatGpt) "请连接 ChatGPT 并选择模型" else "尚未配置真实 API Provider","网关将按这里选择的上游处理其他 App 的请求。")
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("网关上游模式",fontWeight=FontWeight.SemiBold)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick={ backend=GatewayBackend.PROVIDER; GatewayBackend.select(context,backend) },modifier=Modifier.weight(1f)) {
+                    Text(if(!usingChatGpt) "✓ API Provider" else "API Provider")
+                }
+                OutlinedButton(onClick={ backend=GatewayBackend.CHATGPT; GatewayBackend.select(context,backend) },modifier=Modifier.weight(1f)) {
+                    Text(if(usingChatGpt) "✓ ChatGPT 账号" else "ChatGPT 账号")
+                }
+            }
+            Text(if(usingChatGpt) {
+                if(chatGptReady) "已选择 ChatGPT Plan 上游模型：$modelLabel" else "需要先在「连接」页面授权 ChatGPT，并在「模型」页面刷新、选择账号模型。"
+            } else "使用「模型」页面配置的 OpenAI Compatible API Provider。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("供其他 App 使用",fontWeight=FontWeight.SemiBold)
+            Text("Base URL  $address",style=MaterialTheme.typography.bodySmall)
+            Text("模型  ${modelLabel.ifBlank { if(usingChatGpt) "请先选择 ChatGPT 模型" else "请先配置 Provider" }}",style=MaterialTheme.typography.bodySmall)
+            Text("认证  ${if(requireApiKey) "Bearer API Key" else "无密钥（仅本机回环）"}",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(
+                onClick={
+                    val keyLine=if(requireApiKey) "API Key: $apiKey\n" else "API Key: (留空)\n"
+                    clipboard.setText(AnnotatedString("Base URL: $address\n${keyLine}Model: $modelLabel"))
+                    copied=true
+                },
+                modifier=Modifier.fillMaxWidth(),
+                enabled=running && configured && (!requireApiKey || apiKey.isNotBlank())
+            ) {
+                Icon(Icons.Default.ContentCopy,contentDescription=null)
+                Spacer(Modifier.width(6.dp))
+                Text("复制完整 API 参数")
+            }
+            if(!configured) Text(if(usingChatGpt) "先连接 ChatGPT 账号，并在「模型」页面选择账号模型。" else "先到「模型」页面添加并测试上游 Provider。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+            else if(!running) Text("启动 Gateway 后，其他 App 才能连接。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+        }
+    }
 }
 
 @Composable private fun ModelsScreen(
@@ -418,6 +468,35 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     onPromptChange:(String)->Unit,onTest:()->Unit
 ) {
     var reveal by remember { mutableStateOf(false) }
+    var cookPassphrase by remember { mutableStateOf("") }
+    var cookMessage by remember { mutableStateOf<String?>(null) }
+    val context=LocalContext.current
+    val exportCookLauncher=rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if(uri!=null) {
+            try {
+                val raw=ChatGptSessionProvider.exportSessionForBackup(context)
+                val bytes=CookBackup.encrypt(raw,cookPassphrase.toCharArray())
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("无法写入备份文件。")
+                cookMessage="COOK 加密备份已导出。请妥善保管备份密码。"
+            } catch(e:Exception) { cookMessage=e.message ?: "COOK 导出失败。" }
+        }
+    }
+    val importCookLauncher=rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if(uri!=null) {
+            try {
+                val bytes=context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("无法读取备份文件。")
+                val raw=CookBackup.decrypt(bytes,cookPassphrase.toCharArray())
+                ChatGptSessionProvider.importSessionFromBackup(context,raw)
+                cookMessage="COOK 会话已导入。正在刷新账号状态。"
+            } catch(e:Exception) { cookMessage=e.message ?: "COOK 导入失败，请检查备份密码。" }
+        }
+    }
     val clipboard=LocalClipboardManager.current
     Text("连接",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Spacer(Modifier.height(14.dp))
@@ -472,6 +551,29 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Button(onClick=onSignIn,modifier=Modifier.fillMaxWidth()){Text("Continue with ChatGPT")}
             }
             if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            HorizontalDivider(Modifier.padding(vertical=12.dp))
+            Text("COOK · 会话备份与复用",fontWeight=FontWeight.SemiBold)
+            Text("将应用已授权的 ChatGPT 会话制作成加密备份，可在另一台已安装 GPT Gateway 的设备上恢复。备份包含敏感授权凭据，必须设置独立密码；不导出浏览器 Cookie。",
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value=cookPassphrase,onValueChange={cookPassphrase=it},
+                    modifier=Modifier.fillMaxWidth(),label={Text("COOK 备份密码（至少 10 位）")},
+                    visualTransformation=PasswordVisualTransformation(),singleLine=true
+                )
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick={exportCookLauncher.launch("gpt-gateway-cook-backup.cook")},
+                        modifier=Modifier.weight(1f),enabled=cookPassphrase.length>=10 && account?.connected==true
+                    ) { Icon(Icons.Default.FileUpload,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("导出 COOK") }
+                    OutlinedButton(
+                        onClick={importCookLauncher.launch(arrayOf("application/octet-stream","application/*","*/*"))},
+                        modifier=Modifier.weight(1f),enabled=cookPassphrase.length>=10
+                    ) { Icon(Icons.Default.FileDownload,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("导入 COOK") }
+                }
+            if(account?.connected!=true) Text("当前没有已连接会话时，可以先导入 COOK 备份，或使用上方官方授权流程登录。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(cookMessage!=null) Text(cookMessage!!,style=MaterialTheme.typography.bodySmall,
+                color=if(cookMessage!!.contains("失败")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             if(account?.canUsePlan == true) {
                 HorizontalDivider(Modifier.padding(vertical=12.dp))
                 Text("真实模型连通性测试",fontWeight=FontWeight.SemiBold)

@@ -16,6 +16,33 @@ object GatewayState {
     const val MODEL = "gpt-gateway-demo"
 }
 
+object GatewayBackend {
+    const val PROVIDER = "provider"
+    const val CHATGPT = "chatgpt"
+    private const val PREFS = "gateway_settings"
+    private const val BACKEND_KEY = "gateway_backend"
+    private const val CHATGPT_MODEL_KEY = "gateway_chatgpt_model"
+
+    fun active(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(BACKEND_KEY, PROVIDER) ?: PROVIDER
+
+    fun select(context: Context, backend: String) {
+        require(backend == PROVIDER || backend == CHATGPT)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(BACKEND_KEY, backend).apply()
+    }
+
+    fun selectedChatGptModel(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(CHATGPT_MODEL_KEY, "").orEmpty()
+
+    fun selectChatGptModel(context: Context, model: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(CHATGPT_MODEL_KEY, model).apply()
+    }
+}
+
 /**
  * A loopback-only OpenAI-compatible gateway.
  *
@@ -24,8 +51,20 @@ object GatewayState {
  */
 class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", GatewayState.PORT) {
     override fun serve(session: IHTTPSession): Response {
-        if (session.uri == "/health" && session.method == Method.GET)
-            return json(Response.Status.OK, JSONObject().put("status", "ok").put("port", GatewayState.PORT))
+        if (session.uri == "/health" && session.method == Method.GET) {
+            val provider = ProviderStore.active(context)
+            return json(Response.Status.OK, JSONObject()
+                .put("status", "ok")
+                .put("service", "gpt-gateway")
+                .put("port", GatewayState.PORT)
+                .put("provider_configured", provider != null)
+                .put("chatgpt_account_configured", ChatGptSessionProvider.status(context)?.canUsePlan == true)
+                .put("backend", GatewayBackend.active(context))
+                .put("model", if (GatewayBackend.active(context) == GatewayBackend.CHATGPT)
+                    GatewayBackend.selectedChatGptModel(context).let { if (it.isBlank()) JSONObject.NULL else it }
+                    else provider?.modelId ?: JSONObject.NULL)
+                .put("api_key_required", GatewayState.requireApiKey))
+        }
         if (!session.uri.startsWith("/v1/")) return error(Response.Status.NOT_FOUND, "not_found", "Route not found")
         if (GatewayState.requireApiKey && (session.headers["authorization"] ?: "") != "Bearer ${GatewayState.apiKey}")
             return error(Response.Status.UNAUTHORIZED, "invalid_api_key", "Missing or invalid API key")
@@ -35,13 +74,32 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
     }
 
     private fun models(): Response {
+        if (GatewayBackend.active(context) == GatewayBackend.CHATGPT) {
+            val account = ChatGptSessionProvider.status(context)
+                ?: return error(Response.Status.SERVICE_UNAVAILABLE, "chatgpt_account_not_connected",
+                    "尚未连接 ChatGPT 账号。")
+            if (!account.canUsePlan) return error(Response.Status.FORBIDDEN, "chatgpt_plan_scope_missing",
+                "当前账号没有授予 ChatGPT Plan 使用权限。")
+            return try {
+                val data = JSONArray()
+                ChatGptSessionProvider.listModelsBlocking(context).forEach { model ->
+                    data.put(JSONObject().put("id", model.slug).put("object", "model")
+                        .put("created", 0).put("owned_by", "chatgpt-account"))
+                }
+                json(Response.Status.OK, JSONObject().put("object", "list").put("data", data))
+            } catch (e: Exception) {
+                error(Response.Status.INTERNAL_ERROR, "chatgpt_models_unavailable",
+                    (e.message ?: "ChatGPT 模型目录暂不可用。").take(300))
+            }
+        }
         val config = ProviderStore.active(context)
-        val ids = if (config == null) listOf(GatewayState.MODEL) else
-            ProviderStore.cachedModels(context).ifEmpty { listOf(config.modelId) }
+            ?: return error(Response.Status.SERVICE_UNAVAILABLE, "provider_not_configured",
+                "尚未配置真实的 API Provider。请先在 GPT Gateway 的「模型」页面配置上游服务商。")
+        val ids = ProviderStore.cachedModels(context).ifEmpty { listOf(config.modelId) }
         val data = JSONArray()
         ids.forEach { id ->
             data.put(JSONObject().put("id", id).put("object", "model")
-                .put("created", 0).put("owned_by", config?.name ?: "gpt-gateway-demo"))
+                .put("created", 0).put("owned_by", config.name))
         }
         return json(Response.Status.OK, JSONObject().put("object", "list").put("data", data))
     }
@@ -59,12 +117,13 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
                 return error(Response.Status.PAYLOAD_TOO_LARGE, "request_too_large", "请求正文超过 1 MiB 限制。")
             }
             val input = JSONObject(rawBody)
-            val config = ProviderStore.active(context)
-            if (config == null) {
-                val model = input.optString("model", GatewayState.MODEL)
-                if (model != GatewayState.MODEL) return error(Response.Status.BAD_REQUEST, "provider_not_configured", "请先在「模型」页面配置一个真实的 OpenAI Compatible Provider。")
-                return demoChat(input, model)
+            if (GatewayBackend.active(context) == GatewayBackend.CHATGPT) {
+                GatewayState.requests++
+                return ChatGptGatewayAdapter.handle(context, input)
             }
+            val config = ProviderStore.active(context)
+                ?: return error(Response.Status.SERVICE_UNAVAILABLE, "provider_not_configured",
+                    "尚未配置真实的 API Provider。当前网关不会返回模拟回复，请先在「模型」页面配置上游服务商。")
             val requestedModel = input.optString("model", config.modelId)
             val allowedModels = ProviderStore.cachedModels(context).toSet() + config.modelId
             if (requestedModel !in allowedModels) return error(Response.Status.BAD_REQUEST, "model_not_configured", "请求的模型不在上游真实模型目录中。请刷新模型列表。")
@@ -118,39 +177,6 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
             throw e
         }
     }
-    private fun demoChat(input: JSONObject, model: String): Response {
-        val messages = input.optJSONArray("messages") ?: JSONArray()
-        var prompt = "Hello"
-        for (i in messages.length() - 1 downTo 0) {
-            val m = messages.optJSONObject(i) ?: continue
-            if (m.optString("role") == "user") {
-                prompt = m.optString("content", "Hello")
-                break
-            }
-        }
-        GatewayState.requests++
-        val answer = "[GPT Gateway demo] Received: $prompt"
-        val id = "chatcmpl-${UUID.randomUUID()}"
-        val created = System.currentTimeMillis() / 1000
-        if (input.optBoolean("stream", false)) {
-            val chunk = chatChunk(id, created, model, JSONObject().put("content", answer), JSONObject.NULL)
-            val end = chatChunk(id, created, model, JSONObject(), "stop")
-            val sse = "data: $chunk\n\ndata: $end\n\ndata: [DONE]\n\n"
-            return newFixedLengthResponse(Response.Status.OK, "text/event-stream; charset=utf-8", sse)
-        }
-        val result = JSONObject().put("id", id).put("object", "chat.completion")
-            .put("created", created).put("model", model)
-            .put("choices", JSONArray().put(JSONObject().put("index", 0)
-                .put("message", JSONObject().put("role", "assistant").put("content", answer))
-                .put("finish_reason", "stop")))
-        return json(Response.Status.OK, result)
-    }
-
-    private fun chatChunk(id: String, created: Long, model: String, delta: JSONObject, finish: Any): JSONObject =
-        JSONObject().put("id", id).put("object", "chat.completion.chunk").put("created", created)
-            .put("model", model).put("choices", JSONArray().put(JSONObject().put("index", 0)
-                .put("delta", delta).put("finish_reason", finish)))
-
     private fun readBounded(input: java.io.InputStream, maxBytes: Int): String {
         val output = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(8192)
