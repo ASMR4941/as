@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -62,6 +63,8 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     var testError by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
     val context= LocalContext.current
+    var themeMode by remember { mutableStateOf(context.getSharedPreferences("gateway_settings",0).getString("theme_mode","dark") ?: "dark") }
+    val resolvedDark = when(themeMode) { "light" -> false; "system" -> isSystemInDarkTheme(); else -> true }
     var providerConfig by remember { mutableStateOf(ProviderStore.load(context)) }
     var providerModels by remember { mutableStateOf(ProviderStore.cachedModels(context).map(::ProviderModel)) }
     var providerError by remember { mutableStateOf<String?>(null) }
@@ -79,7 +82,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             delay(700)
         }
     }
-    val scheme=if(dark) darkColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF36B98A),background=androidx.compose.ui.graphics.Color(0xFF101319),surface=androidx.compose.ui.graphics.Color(0xFF1B222B))
+    val scheme=if(resolvedDark) darkColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF36B98A),background=androidx.compose.ui.graphics.Color(0xFF101319),surface=androidx.compose.ui.graphics.Color(0xFF1B222B))
         else lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF168B68))
     MaterialTheme(colorScheme=scheme) {
         Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={
