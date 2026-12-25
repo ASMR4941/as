@@ -96,6 +96,7 @@ object MobileChatClient {
     suspend fun streamProvider(
         context: Context,
         messages: List<ChatMessage>,
+        systemPrompt: String = "",
         onDelta: suspend (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val config = ProviderStore.active(context)
@@ -113,6 +114,7 @@ object MobileChatClient {
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("Accept", "text/event-stream")
             val input = JSONArray()
+            if(systemPrompt.isNotBlank()) input.put(JSONObject().put("role","system").put("content",systemPrompt))
             messages.forEach { input.put(JSONObject().put("role", it.role).put("content", it.content)) }
             val payload = JSONObject().put("model", config.modelId).put("messages", input).put("stream", true)
                 .toString().toByteArray(Charsets.UTF_8)
@@ -158,12 +160,14 @@ object MobileChatClient {
         context: Context,
         model: String,
         messages: List<ChatMessage>,
+        systemPrompt: String = "",
         onDelta: suspend (String) -> Unit
     ): String = withContext(Dispatchers.IO) {
         val token = ChatGptSessionProvider.accessTokenForRequest(context)
         val input = JSONArray()
         messages.forEach { input.put(JSONObject().put("role", it.role).put("content", it.content)) }
         val request = JSONObject().put("model", model).put("input", input).put("store", false).put("stream", true)
+        if(systemPrompt.isNotBlank()) request.put("instructions",systemPrompt)
         val connection = URL("https://api.openai.com/v1/responses").openConnection() as HttpURLConnection
         activeConnection=connection
         try {
@@ -242,6 +246,8 @@ fun ChatWorkspaceScreen(
     val initialDraft=remember { ChatHistoryStore.loadDraft(context) }
     var draft by remember { mutableStateOf(initialDraft.text) }
     var attachments by remember { mutableStateOf(initialDraft.attachments) }
+    var rolePrompt by remember { mutableStateOf(SecretStore.getSecret(context,"chat_role_prompt").orEmpty()) }
+    var showRoleCard by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var route by remember { mutableStateOf(if (account?.canUsePlan == true) "plan" else "provider") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -269,11 +275,23 @@ fun ChatWorkspaceScreen(
         kotlinx.coroutines.delay(350)
         ChatHistoryStore.saveDraft(context,StoredChatDraft(draft,attachments))
     }
+    LaunchedEffect(rolePrompt) { SecretStore.putSecret(context,"chat_role_prompt",rolePrompt) }
 
     Text("聊天", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
     Text("本机加密保存对话。ChatGPT Plan 与 API Provider 分开计费、分开授权。",
         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     Spacer(Modifier.height(10.dp))
+    Row(horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+        Text("角色卡",style=MaterialTheme.typography.labelLarge)
+        TextButton(onClick={showRoleCard=!showRoleCard}) { Text(if(showRoleCard)"收起设定" else if(rolePrompt.isBlank())"添加角色设定" else "编辑角色设定") }
+    }
+    if(showRoleCard) {
+        OutlinedTextField(value=rolePrompt,onValueChange={rolePrompt=it},modifier=Modifier.fillMaxWidth(),
+            label={Text("系统角色设定")},placeholder={Text("填写角色身份、语气、行为边界与工作方式…")},
+            minLines=3,maxLines=7,enabled=!sending)
+        Text("角色设定仅用于当前应用内聊天，不会作为账号凭证或转发给 PC Bridge。",
+            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     Row(horizontalArrangement = Arrangement.SpaceBetween) {
         FilterChip(selected=route=="plan",onClick={route="plan"},enabled=account?.canUsePlan==true,label={Text("ChatGPT 账号")})
         FilterChip(selected=route=="provider",onClick={route="provider"},label={Text("API Provider")})
@@ -358,9 +376,9 @@ fun ChatWorkspaceScreen(
                                 ?: ChatGptSessionProvider.refreshModels(context).firstOrNull()?.slug
                                 ?: throw IllegalStateException("账号模型目录为空，请先在「连接」页面刷新模型。")
                             onSelectAccountModel(model)
-                            stream={ onDelta -> MobileChatClient.streamPlan(context,model,prior,onDelta) }
+                            stream={ onDelta -> MobileChatClient.streamPlan(context,model,prior,rolePrompt,onDelta) }
                         } else {
-                            stream={ onDelta -> MobileChatClient.streamProvider(context,prior,onDelta) }
+                            stream={ onDelta -> MobileChatClient.streamProvider(context,prior,rolePrompt,onDelta) }
                         }
                         var accumulated=""
                         stream { delta ->
