@@ -17,11 +17,10 @@ object GatewayState {
 }
 
 /**
- * A loopback-only OpenAI-compatible demo endpoint.
+ * A loopback-only OpenAI-compatible gateway.
  *
- * ChatGPT Plan credentials are intentionally NOT exposed through this generic
- * endpoint. SIWC plan usage must remain inside the connected application and
- * must not become general-purpose API access for third-party tools.
+ * Configured OpenAI-compatible providers are forwarded independently.
+ * ChatGPT Plan credentials are never exposed through this generic endpoint.
  */
 class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", GatewayState.PORT) {
     override fun serve(session: IHTTPSession): Response {
@@ -29,7 +28,6 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
             return json(Response.Status.OK, JSONObject().put("status", "ok").put("port", GatewayState.PORT))
         if (!session.uri.startsWith("/v1/")) return error(Response.Status.NOT_FOUND, "not_found", "Route not found")
         if (GatewayState.requireApiKey && (session.headers["authorization"] ?: "") != "Bearer ${GatewayState.apiKey}")
-            return error(Response.Status.UNAUTHORIZED, "invalid_api_key", "Missing or invalid API key")
             return error(Response.Status.UNAUTHORIZED, "invalid_api_key", "Missing or invalid API key")
         if (session.uri == "/v1/models" && session.method == Method.GET) return models()
         if (session.uri == "/v1/chat/completions" && session.method == Method.POST) return chat(session)
