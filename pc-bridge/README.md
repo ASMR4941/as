@@ -47,6 +47,7 @@ Authenticated endpoints:
 - `GET /v1/models`
 - `GET /v1/threads`
 - `POST /v1/threads` — optional JSON `{"model":"<available-model>"}`
+- `POST /v1/threads/{threadId}/resume` — resume a persisted Codex thread
 - `POST /v1/threads/{threadId}/turn` — JSON `{"text":"..."}`
 - `POST /v1/threads/{threadId}/interrupt`
 - `GET /v1/events` — Server-Sent Events; supports `Last-Event-ID`
