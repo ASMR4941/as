@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -230,6 +231,13 @@ fun ChatWorkspaceScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var ttsReady by remember { mutableStateOf(false) }
+    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    androidx.compose.runtime.DisposableEffect(context) {
+        val engine=TextToSpeech(context) { result -> ttsReady=result==TextToSpeech.SUCCESS }
+        ttsEngine=engine
+        onDispose { engine.stop(); engine.shutdown(); ttsEngine=null; ttsReady=false }
+    }
     var messages by remember { mutableStateOf(ChatHistoryStore.load(context)) }
     val initialDraft=remember { ChatHistoryStore.loadDraft(context) }
     var draft by remember { mutableStateOf(initialDraft.text) }
@@ -290,6 +298,11 @@ fun ChatWorkspaceScreen(
                     Text(if(mine) "你" else "GPT",style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(message.content.ifBlank { "…" })
+                    if(!mine && message.content.isNotBlank()) {
+                        TextButton(onClick={
+                            ttsEngine?.speak(message.content,TextToSpeech.QUEUE_FLUSH,null,message.id)
+                        },enabled=ttsReady) { Text("朗读") }
+                    }
                 }
             }
         }
