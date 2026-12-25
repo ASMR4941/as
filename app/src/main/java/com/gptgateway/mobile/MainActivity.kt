@@ -65,6 +65,8 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     var providerModels by remember { mutableStateOf(ProviderStore.cachedModels(context).map(::ProviderModel)) }
     var providerError by remember { mutableStateOf<String?>(null) }
     var providerBusy by remember { mutableStateOf(false) }
+    var providerTestBusy by remember { mutableStateOf(false) }
+    var providerTestResult by remember { mutableStateOf<String?>(null) }
     var requireApiKey by remember { mutableStateOf(context.getSharedPreferences("gateway_settings",0).getBoolean("require_api_key",true)) }
     val scope= rememberCoroutineScope()
     LaunchedEffect(Unit) {
@@ -92,7 +94,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 when(tab) {
                     0->HomeScreen(running,onStart,onStop,providerConfig)
                     1->ModelsScreen(
-                        providerConfig,providerModels,providerError,providerBusy,
+                        providerConfig,providerModels,providerError,providerBusy,providerTestBusy,providerTestResult,
                         onConfigChange={ providerConfig=it },
                         onSave={
                             try {
@@ -115,8 +117,19 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                         },
                         onSelectModel={ id ->
                             providerConfig=providerConfig.copy(modelId=id)
-                            try { ProviderStore.save(context,providerConfig); providerError="已切换活动模型。" }
+                            try { ProviderStore.save(context,providerConfig); providerError="已切换活动模型。"; providerTestResult=null }
                             catch(e:Exception) { providerError=e.message ?: "模型切换失败" }
+                        },
+                        onTestProvider={
+                            scope.launch {
+                                providerTestBusy=true; providerError=null; providerTestResult=null
+                                try {
+                                    ProviderStore.save(context,providerConfig)
+                                    providerConfig=ProviderStore.load(context)
+                                    providerTestResult=ProviderStore.testChat(context)
+                                } catch(e:Exception) { providerError=e.message ?: "聊天接口测试失败" }
+                                finally { providerTestBusy=false }
+                            }
                         }
                     )
                     2->ConnectionsScreen(
