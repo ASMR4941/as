@@ -72,6 +72,8 @@ The first release must be useful for the user's actual flow: configure a provide
 
 ## Current branch truth
 
-The current v0.2.0 branch has a basic four-tab shell and a ChatGPT account sign-in / in-app inference experiment, but its local OpenAI-compatible gateway is Demo-only. It does not yet satisfy the real-provider-to-Operit acceptance criteria above. Existing successful APK artifacts are development candidates only, not the finished usable gateway.
+The feature branch now contains a first real-provider gateway slice: one active OpenAI-compatible Provider, encrypted credentials/model cache, model discovery, model selection, `/v1/models`, `/v1/chat/completions` forwarding, SSE passthrough, and an in-app real chat-completion smoke test. Provider URLs require HTTPS except loopback HTTP, and credential-bearing provider requests do not follow redirects. Local listener remains bound to `127.0.0.1:8020`; local Bearer authentication is enabled by default and can be disabled for loopback-only use.
 
-The next implementation milestone should be the real provider profile + upstream proxy + Operit end-to-end flow, not more OAuth/Codex/PC-bridge expansion.
+The latest verified APK is version 0.2.1 from commit `1fd08227d9b2c9db635085833c72f3f55bfd9dc1`. Version 0.2.2 contains additional provider smoke-test and transport-security improvements and requires a fresh CI build. Neither build verification nor a successful build artifact proves physical-device installation or Operit end-to-end acceptance.
+
+Remaining work should focus on the simple connection handoff to Operit, bounded request handling/cancellation, a sanitized request log, and actual device + Operit verification. Do not expand OAuth/Codex/PC-bridge scope in this MVP.
