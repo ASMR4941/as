@@ -117,7 +117,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             } else {
               Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp, vertical=16.dp)) {
                 when(tab) {
-                    1->HomeScreen(running,onStart,onStop,providerConfig,apiKey,requireApiKey)
+                    1->HomeScreen(running,onStart,onStop,providerConfig,apiKey,requireApiKey,account,models,selectedChatGptModel)
                     2->ModelsScreen(
                         providerConfig,providerModels,providerError,providerBusy,providerTestBusy,providerTestResult,
                         account,models,selectedChatGptModel,refreshing,modelError,
@@ -131,7 +131,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                                 finally { refreshing=false }
                             }
                         },
-                        onSelectAccountModel={ selectedChatGptModel=it },
+                        onSelectAccountModel={ selectedChatGptModel=it; GatewayBackend.selectChatGptModel(context,it) },
                         onConfigChange={ providerConfig=it },
                         onSave={
                             try {
@@ -211,10 +211,16 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     }
 }
 
-@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit,provider:OpenAIProviderConfig,apiKey:String,requireApiKey:Boolean) {
+@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit,provider:OpenAIProviderConfig,apiKey:String,requireApiKey:Boolean,account:ChatGptAccount?,accountModels:List<ChatGptModel>,selectedAccountModel:String?) {
     val clipboard=LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     val address="http://127.0.0.1:${GatewayState.PORT}/v1"
+    val context=LocalContext.current
+    var backend by remember { mutableStateOf(GatewayBackend.active(context)) }
+    val chatGptReady = account?.canUsePlan == true && selectedAccountModel?.isNotBlank() == true
+    val usingChatGpt = backend == GatewayBackend.CHATGPT
+    val configured = if(usingChatGpt) chatGptReady else provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()
+    val modelLabel = if(usingChatGpt) selectedAccountModel.orEmpty() else provider.modelId
     Text("GPT Gateway",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Text("MOBILE AI GATEWAY",color=MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(20.dp))
@@ -241,18 +247,34 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         }
     }
     Spacer(Modifier.height(18.dp))
-    val configured = provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()
-    InfoCard("当前 API Provider",if(configured) provider.name + " · " + provider.modelId else "尚未配置真实上游","只有配置真实 Provider 后，其他 App 才能通过此网关调用模型。")
+    InfoCard("当前上游",if(configured) (if(usingChatGpt) "ChatGPT 账号 · " else provider.name + " · ") + modelLabel else if(usingChatGpt) "请连接 ChatGPT 并选择模型" else "尚未配置真实 API Provider","网关将按这里选择的上游处理其他 App 的请求。")
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("网关上游模式",fontWeight=FontWeight.SemiBold)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick={ backend=GatewayBackend.PROVIDER; GatewayBackend.select(context,backend) },modifier=Modifier.weight(1f)) {
+                    Text(if(!usingChatGpt) "✓ API Provider" else "API Provider")
+                }
+                OutlinedButton(onClick={ backend=GatewayBackend.CHATGPT; GatewayBackend.select(context,backend) },modifier=Modifier.weight(1f)) {
+                    Text(if(usingChatGpt) "✓ ChatGPT 账号" else "ChatGPT 账号")
+                }
+            }
+            Text(if(usingChatGpt) {
+                if(chatGptReady) "已选择 ChatGPT Plan 上游模型：$modelLabel" else "需要先在「连接」页面授权 ChatGPT，并在「模型」页面刷新、选择账号模型。"
+            } else "使用「模型」页面配置的 OpenAI Compatible API Provider。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
     Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("供其他 App 使用",fontWeight=FontWeight.SemiBold)
             Text("Base URL  $address",style=MaterialTheme.typography.bodySmall)
-            Text("模型  ${provider.modelId.ifBlank { "请先配置 Provider" }}",style=MaterialTheme.typography.bodySmall)
+            Text("模型  ${modelLabel.ifBlank { if(usingChatGpt) "请先选择 ChatGPT 模型" else "请先配置 Provider" }}",style=MaterialTheme.typography.bodySmall)
             Text("认证  ${if(requireApiKey) "Bearer API Key" else "无密钥（仅本机回环）"}",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(
                 onClick={
                     val keyLine=if(requireApiKey) "API Key: $apiKey\n" else "API Key: (留空)\n"
-                    clipboard.setText(AnnotatedString("Base URL: $address\n${keyLine}Model: ${provider.modelId}"))
+                    clipboard.setText(AnnotatedString("Base URL: $address\n${keyLine}Model: $modelLabel"))
                     copied=true
                 },
                 modifier=Modifier.fillMaxWidth(),
@@ -262,7 +284,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Spacer(Modifier.width(6.dp))
                 Text("复制完整 API 参数")
             }
-            if(!configured) Text("先到「模型」页面添加并测试上游 Provider。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+            if(!configured) Text(if(usingChatGpt) "先连接 ChatGPT 账号，并在「模型」页面选择账号模型。" else "先到「模型」页面添加并测试上游 Provider。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
             else if(!running) Text("启动 Gateway 后，其他 App 才能连接。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
         }
     }
