@@ -144,7 +144,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                                 refreshing=true; modelError=null
                                 try {
                                     models=ChatGptSessionProvider.refreshModels(context)
-                                    if (selectedChatGptModel !in models.map { it.slug }) selectedChatGptModel=models.firstOrNull()?.slug
+                                    if (selectedChatGptModel == null || models.none { it.slug == selectedChatGptModel }) selectedChatGptModel=models.firstOrNull()?.slug
                                 } catch(e:Exception) {
                                     modelError=e.message ?: "账号模型目录刷新失败"
                                 } finally { refreshing=false }
