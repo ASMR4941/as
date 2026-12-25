@@ -232,6 +232,8 @@ object ChatGptGatewayAdapter {
             try {
                 val writer = pipeOut.bufferedWriter(Charsets.UTF_8)
                 var completed = false
+                val toolOutputIndexes = mutableMapOf<Int, Int>()
+                var toolCount = 0
                 connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                     while (true) {
                         val line = reader.readLine() ?: break
@@ -253,6 +255,48 @@ object ChatGptGatewayAdapter {
                                 writer.write("data: ${chunk}\n\n")
                                 writer.flush()
                             }
+                            "response.output_item.added" -> {
+                                val item = event.optJSONObject("item") ?: continue
+                                if (item.optString("type") == "function_call") {
+                                    val outputIndex = event.optInt("output_index", toolCount)
+                                    val toolIndex = toolCount++
+                                    toolOutputIndexes[outputIndex] = toolIndex
+                                    val delta = JSONObject().put("tool_calls", JSONArray().put(JSONObject()
+                                        .put("index", toolIndex)
+                                        .put("id", item.optString("call_id"))
+                                        .put("type", "function")
+                                        .put("function", JSONObject()
+                                            .put("name", item.optString("name"))
+                                            .put("arguments", ""))))
+                                    val chunk = JSONObject()
+                                        .put("id", completionId)
+                                        .put("object", "chat.completion.chunk")
+                                        .put("created", System.currentTimeMillis() / 1000)
+                                        .put("model", model)
+                                        .put("choices", JSONArray().put(JSONObject()
+                                            .put("index", 0).put("delta", delta).put("finish_reason", JSONObject.NULL)))
+                                    writer.write("data: " + chunk + "\n\n")
+                                    writer.flush()
+                                }
+                            }
+                            "response.function_call_arguments.delta" -> {
+                                val outputIndex = event.optInt("output_index", -1)
+                                val toolIndex = toolOutputIndexes[outputIndex]
+                                if (toolIndex != null) {
+                                    val delta = JSONObject().put("tool_calls", JSONArray().put(JSONObject()
+                                        .put("index", toolIndex)
+                                        .put("function", JSONObject().put("arguments", event.optString("delta")))))
+                                    val chunk = JSONObject()
+                                        .put("id", completionId)
+                                        .put("object", "chat.completion.chunk")
+                                        .put("created", System.currentTimeMillis() / 1000)
+                                        .put("model", model)
+                                        .put("choices", JSONArray().put(JSONObject()
+                                            .put("index", 0).put("delta", delta).put("finish_reason", JSONObject.NULL)))
+                                    writer.write("data: " + chunk + "\n\n")
+                                    writer.flush()
+                                }
+                            }
                             "response.completed" -> {
                                 val chunk = JSONObject()
                                     .put("id", completionId)
@@ -262,7 +306,7 @@ object ChatGptGatewayAdapter {
                                     .put("choices", JSONArray().put(JSONObject()
                                         .put("index", 0)
                                         .put("delta", JSONObject())
-                                        .put("finish_reason", "stop")))
+                                        .put("finish_reason", if (toolCount > 0) "tool_calls" else "stop")))
                                 writer.write("data: ${chunk}\n\n")
                                 writer.write("data: [DONE]\n\n")
                                 writer.flush()
