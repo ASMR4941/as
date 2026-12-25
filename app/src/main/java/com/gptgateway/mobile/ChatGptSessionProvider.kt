@@ -83,6 +83,7 @@ object ChatGptSessionProvider {
             .getString(ISSUED_CLIENT_ID, null)
         val clientId = existing?.clientId ?: savedClientId ?: "dynamic_agent_client"
         val hostId = hostId(activity)
+        var callbackRedirectUri: String? = null
         val server = object : NanoHTTPD("127.0.0.1", 0) {
             override fun serve(session: IHTTPSession): Response {
                 if (session.uri != "/auth/callback") return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found")
@@ -116,7 +117,7 @@ object ChatGptSessionProvider {
                     .putString(ISSUED_CLIENT_ID, issuedClientId).apply()
                 Thread {
                     try {
-                        exchangeAndSave(activity.applicationContext, code, issuedClientId, verifier, nonce, pendingRedirectUri)
+                        exchangeAndSave(activity.applicationContext, code, issuedClientId, verifier, nonce, requireNotNull(callbackRedirectUri))
                     } catch (e: Exception) {
                         lastError = e.message?.take(240) ?: "ChatGPT 授权失败。"
                     }
@@ -129,7 +130,7 @@ object ChatGptSessionProvider {
             server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             val redirectUri = "http://127.0.0.1:${server.listeningPort}/auth/callback"
             // Store exact callback URI with this server instance for the token exchange.
-            pendingRedirectUri = redirectUri
+            callbackRedirectUri = redirectUri
             callbackServer = server
             val builder = Uri.parse(AUTHORIZE).buildUpon()
                 .appendQueryParameter("client_id", clientId)
@@ -159,7 +160,6 @@ object ChatGptSessionProvider {
         }
     }
 
-    @Volatile private var pendingRedirectUri: String = ""
 
     private fun exchangeAndSave(context: Context, code: String, clientId: String, verifier: String, nonce: String, redirectUri: String) {
         val form = linkedMapOf(
