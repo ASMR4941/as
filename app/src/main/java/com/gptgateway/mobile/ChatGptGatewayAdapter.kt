@@ -48,6 +48,7 @@ object ChatGptGatewayAdapter {
             else if (request.has("max_completion_tokens")) upstreamRequest.put("max_output_tokens", request.optInt("max_completion_tokens"))
             if (request.has("temperature")) upstreamRequest.put("temperature", request.get("temperature"))
             if (request.has("top_p")) upstreamRequest.put("top_p", request.get("top_p"))
+            addFunctionTools(request, upstreamRequest)
 
             val token = ChatGptSessionProvider.accessTokenForRequest(context)
             if (request.optBoolean("stream", false)) stream(model, token, upstreamRequest)
@@ -70,35 +71,107 @@ object ChatGptGatewayAdapter {
             val message = messages.optJSONObject(index)
                 ?: throw IllegalArgumentException("messages[$index] 格式无效。")
             val role = message.optString("role")
-            if (role !in setOf("system", "developer", "user", "assistant")) {
-                throw UnsupportedOperationException("当前网关暂不支持 role=$role；请先使用 system、developer、user 或 assistant 消息。")
-            }
-            if (message.has("tool_calls") || message.has("function_call")) {
-                throw UnsupportedOperationException("当前版本暂不支持工具调用 / function calling。")
-            }
             val content = message.opt("content")
-            val text = when (content) {
-                is String -> content
-                is JSONArray -> {
-                    val parts = mutableListOf<String>()
-                    for (partIndex in 0 until content.length()) {
-                        val part = content.optJSONObject(partIndex) ?: continue
-                        val type = part.optString("type")
-                        if (type in setOf("text", "input_text", "output_text")) {
-                            parts += part.optString("text")
-                        } else {
-                            throw UnsupportedOperationException("当前版本暂不支持多模态消息内容：$type")
-                        }
+            val text = contentText(content)
+
+            if (role == "tool") {
+                val callId = message.optString("tool_call_id")
+                if (callId.isBlank()) throw IllegalArgumentException("tool 消息缺少 tool_call_id。")
+                result.put(JSONObject().put("type", "function_call_output")
+                    .put("call_id", callId).put("output", text))
+                continue
+            }
+
+            if (role == "assistant" && message.has("tool_calls")) {
+                if (text.isNotBlank()) result.put(JSONObject().put("role", "assistant").put("content", text))
+                val calls = message.optJSONArray("tool_calls") ?: JSONArray()
+                for (callIndex in 0 until calls.length()) {
+                    val call = calls.optJSONObject(callIndex) ?: continue
+                    val function = call.optJSONObject("function") ?: JSONObject()
+                    val callId = call.optString("id")
+                    val name = function.optString("name")
+                    if (callId.isBlank() || name.isBlank()) {
+                        throw IllegalArgumentException("assistant tool_calls 缺少调用 ID 或函数名称。")
                     }
-                    parts.joinToString("\n")
+                    result.put(JSONObject()
+                        .put("type", "function_call")
+                        .put("call_id", callId)
+                        .put("name", name)
+                        .put("arguments", function.optString("arguments", "{}")))
                 }
-                JSONObject.NULL, null -> ""
-                else -> content.toString()
+                continue
+            }
+
+            if (role !in setOf("system", "developer", "user", "assistant")) {
+                throw UnsupportedOperationException("当前网关暂不支持 role=" + role + "。")
+            }
+            if (message.has("function_call")) {
+                throw UnsupportedOperationException("旧版 function_call 格式暂不支持，请使用 tools/tool_calls 格式。")
+            }
+            if (content is JSONArray) {
+                for (partIndex in 0 until content.length()) {
+                    val part = content.optJSONObject(partIndex) ?: continue
+                    val type = part.optString("type")
+                    if (type !in setOf("text", "input_text", "output_text")) {
+                        throw UnsupportedOperationException("当前版本暂不支持多模态消息内容：" + type)
+                    }
+                }
             }
             result.put(JSONObject().put("role", role).put("content", text))
         }
         if (result.length() == 0) throw IllegalArgumentException("messages 不能为空。")
         return result
+    }
+
+    private fun contentText(content: Any?): String = when (content) {
+        is String -> content
+        is JSONArray -> {
+            val parts = mutableListOf<String>()
+            for (partIndex in 0 until content.length()) {
+                val part = content.optJSONObject(partIndex) ?: continue
+                parts += part.optString("text")
+            }
+            parts.joinToString("\n")
+        }
+        JSONObject.NULL, null -> ""
+        else -> content.toString()
+    }
+
+    private fun addFunctionTools(request: JSONObject, target: JSONObject) {
+        val tools = request.optJSONArray("tools")
+        if (tools != null) {
+            val converted = JSONArray()
+            for (index in 0 until tools.length()) {
+                val tool = tools.optJSONObject(index) ?: continue
+                if (tool.optString("type") != "function") continue
+                val function = tool.optJSONObject("function") ?: continue
+                val name = function.optString("name")
+                if (name.isBlank()) continue
+                val item = JSONObject().put("type", "function").put("name", name)
+                if (function.has("description")) item.put("description", function.optString("description"))
+                item.put("parameters", function.optJSONObject("parameters") ?: JSONObject())
+                if (function.has("strict")) item.put("strict", function.optBoolean("strict"))
+                converted.put(item)
+            }
+            if (converted.length() > 0) target.put("tools", converted)
+        }
+        if (request.has("tool_choice")) {
+            val choice = request.opt("tool_choice")
+            if (choice is String) {
+                target.put("tool_choice", choice)
+            } else if (choice is JSONObject) {
+                val function = choice.optJSONObject("function")
+                val name = function?.optString("name").orEmpty()
+                if (name.isNotBlank()) {
+                    target.put("tool_choice", JSONObject().put("type", "function").put("name", name))
+                } else {
+                    target.put("tool_choice", "auto")
+                }
+            }
+        }
+        if (request.has("parallel_tool_calls")) {
+            target.put("parallel_tool_calls", request.optBoolean("parallel_tool_calls"))
+        }
     }
 
     private fun complete(model: String, token: String, body: JSONObject): NanoHTTPD.Response {
