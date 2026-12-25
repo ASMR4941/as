@@ -117,7 +117,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             } else {
               Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp, vertical=16.dp)) {
                 when(tab) {
-                    1->HomeScreen(running,onStart,onStop,providerConfig)
+                    1->HomeScreen(running,onStart,onStop,providerConfig,apiKey,requireApiKey)
                     2->ModelsScreen(
                         providerConfig,providerModels,providerError,providerBusy,providerTestBusy,providerTestResult,
                         account,models,selectedChatGptModel,refreshing,modelError,
@@ -211,7 +211,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     }
 }
 
-@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit,provider:OpenAIProviderConfig) {
+@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit,provider:OpenAIProviderConfig,apiKey:String,requireApiKey:Boolean) {
     val clipboard=LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     val address="http://127.0.0.1:${GatewayState.PORT}/v1"
@@ -241,7 +241,31 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         }
     }
     Spacer(Modifier.height(18.dp))
-    InfoCard("当前 API Provider",if(provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()) provider.name + " · " + provider.modelId else "尚未配置","API Provider 状态；ChatGPT 账号状态请在连接页面查看。")
+    val configured = provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()
+    InfoCard("当前 API Provider",if(configured) provider.name + " · " + provider.modelId else "尚未配置真实上游","只有配置真实 Provider 后，其他 App 才能通过此网关调用模型。")
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("供其他 App 使用",fontWeight=FontWeight.SemiBold)
+            Text("Base URL  $address",style=MaterialTheme.typography.bodySmall)
+            Text("模型  \${provider.modelId.ifBlank { "请先配置 Provider" }}",style=MaterialTheme.typography.bodySmall)
+            Text("认证  \${if(requireApiKey) "Bearer API Key" else "无密钥（仅本机回环）"}",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(
+                onClick={
+                    val keyLine=if(requireApiKey) "API Key: $apiKey\n" else "API Key: (留空)\n"
+                    clipboard.setText(AnnotatedString("Base URL: $address\n\${keyLine}Model: \${provider.modelId}"))
+                    copied=true
+                },
+                modifier=Modifier.fillMaxWidth(),
+                enabled=running && configured && (!requireApiKey || apiKey.isNotBlank())
+            ) {
+                Icon(Icons.Default.ContentCopy,contentDescription=null)
+                Spacer(Modifier.width(6.dp))
+                Text("复制完整 API 参数")
+            }
+            if(!configured) Text("先到「模型」页面添加并测试上游 Provider。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+            else if(!running) Text("启动 Gateway 后，其他 App 才能连接。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+        }
+    }
 }
 
 @Composable private fun ModelsScreen(
