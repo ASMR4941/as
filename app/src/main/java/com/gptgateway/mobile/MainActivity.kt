@@ -120,6 +120,18 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                     1->HomeScreen(running,onStart,onStop,providerConfig)
                     2->ModelsScreen(
                         providerConfig,providerModels,providerError,providerBusy,providerTestBusy,providerTestResult,
+                        account,models,selectedChatGptModel,refreshing,modelError,
+                        onRefreshAccountModels={
+                            scope.launch {
+                                refreshing=true; modelError=null
+                                try {
+                                    models=ChatGptSessionProvider.refreshModels(context)
+                                    if(selectedChatGptModel==null || models.none { it.slug==selectedChatGptModel }) selectedChatGptModel=models.firstOrNull()?.slug
+                                } catch(e:Exception) { modelError=e.message ?: "账号模型目录刷新失败" }
+                                finally { refreshing=false }
+                            }
+                        },
+                        onSelectAccountModel={ selectedChatGptModel=it },
                         onConfigChange={ providerConfig=it },
                         onSave={
                             try {
@@ -252,6 +264,13 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     busy:Boolean,
     testBusy:Boolean,
     testResult:String?,
+    account:ChatGptAccount?,
+    accountModels:List<ChatGptModel>,
+    selectedAccountModel:String?,
+    accountRefreshing:Boolean,
+    accountError:String?,
+    onRefreshAccountModels:()->Unit,
+    onSelectAccountModel:(String)->Unit,
     onConfigChange:(OpenAIProviderConfig)->Unit,
     onSave:()->Unit,
     onRefresh:()->Unit,
@@ -271,6 +290,44 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     Text("管理多个独立的 API 服务商配置。切换活动 Provider 后，本机兼容接口会使用对应配置。",
         color=MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(10.dp))
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("ChatGPT 账号模型",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                Text(if(account?.canUsePlan==true)"已授权" else "未连接",
+                    style=MaterialTheme.typography.labelSmall,
+                    color=if(account?.canUsePlan==true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("与 API Provider 分开管理；可用性以当前账号实时返回为准。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(account?.canUsePlan==true) {
+                OutlinedButton(onClick=onRefreshAccountModels,enabled=!accountRefreshing,modifier=Modifier.fillMaxWidth()) {
+                    if(accountRefreshing) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                    else Icon(Icons.Default.Refresh,contentDescription=null)
+                    Spacer(Modifier.width(6.dp));Text(if(accountRefreshing)"正在刷新…" else "刷新账号模型")
+                }
+                if(accountError!=null) Text(accountError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                if(accountModels.isEmpty()) {
+                    Text("尚未读取模型目录。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    accountModels.forEach { model ->
+                        Row(Modifier.fillMaxWidth().padding(vertical=3.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(model.displayName,fontWeight=FontWeight.Medium)
+                                Text(model.slug,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if(selectedAccountModel==model.slug) Icon(Icons.Default.CheckCircle,contentDescription="当前模型",tint=MaterialTheme.colorScheme.primary)
+                            else TextButton(onClick={onSelectAccountModel(model.slug)}) { Text("使用") }
+                        }
+                    }
+                }
+            } else {
+                Text("先在「连接」页面完成账号授权。这里不会要求应用提供手机号，也不会绕过上游安全验证。",
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
     Card(Modifier.fillMaxWidth(), shape=RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("活动 Provider", fontWeight=FontWeight.SemiBold)
