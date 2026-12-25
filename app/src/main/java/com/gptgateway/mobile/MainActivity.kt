@@ -288,9 +288,10 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             Text("模型  ${provider.modelId.ifBlank { GatewayState.MODEL }}",style=MaterialTheme.typography.bodySmall)
             Text("认证  ${if(GatewayState.requireApiKey) "需要本机 API Key" else "无密钥模式"}",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick={
-                val all = "Base URL: http://127.0.0.1:${GatewayState.PORT}/v1\nAPI Key: ${apiKey}\nModel: ${provider.modelId.ifBlank { GatewayState.MODEL }}"
+                val localKey = if (GatewayState.requireApiKey) apiKey else ""
+                val all = "Base URL: http://127.0.0.1:${GatewayState.PORT}/v1\nAPI Key: ${localKey}\nModel: ${provider.modelId.ifBlank { GatewayState.MODEL }}"
                 clipboard.setText(AnnotatedString(all))
-            },modifier=Modifier.fillMaxWidth(),enabled=apiKey.isNotBlank()) {
+            },modifier=Modifier.fillMaxWidth(),enabled=apiKey.isNotBlank() || !GatewayState.requireApiKey) {
                 Icon(Icons.Default.ContentCopy,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("一键复制 Operit 参数")
             }
         }
@@ -349,7 +350,6 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             Text("如果 OpenAI 对账号本身强制要求手机号验证，应用不会尝试绕过。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    InfoCard("OpenAI API Key","请在「模型」页面配置","支持自定义 Base URL、API Key 和实际模型 ID")
 }
 
 @Composable private fun SettingsScreen(dark:Boolean,onDark:(Boolean)->Unit,requireApiKey:Boolean,onRequireApiKey:(Boolean)->Unit) {
