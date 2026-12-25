@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -48,8 +49,11 @@ class MainActivity:ComponentActivity() {
 
 @Composable
 private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisconnect:()->Unit) {
+    val context=LocalContext.current
+    val settings=context.getSharedPreferences("gateway_settings",0)
     var tab by remember { mutableIntStateOf(0) }
-    var dark by remember { mutableStateOf(true) }
+    var themeMode by remember { mutableStateOf(settings.getString("theme_mode","dark") ?: "dark") }
+    val dark=themeMode=="dark" || (themeMode=="system" && isSystemInDarkTheme())
     var running by remember { mutableStateOf(GatewayState.running) }
     var apiKey by remember { mutableStateOf(GatewayState.apiKey) }
     var account by remember { mutableStateOf<ChatGptAccount?>(null) }
@@ -178,7 +182,10 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                         }
                     )
                     else->SettingsScreen(
-                        dark, { dark=it },
+                        themeMode, { mode->
+                            themeMode=mode
+                            settings.edit().putString("theme_mode",mode).apply()
+                        },
                         requireApiKey,
                         { enabled ->
                             requireApiKey=enabled
@@ -460,32 +467,51 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     PcBridgeConnectionCard()
 }
 
-@Composable private fun SettingsScreen(dark:Boolean,onDark:(Boolean)->Unit,requireApiKey:Boolean,onRequireApiKey:(Boolean)->Unit) {
+@Composable private fun SettingsScreen(themeMode:String,onThemeMode:(String)->Unit,requireApiKey:Boolean,onRequireApiKey:(Boolean)->Unit) {
     Text("设置",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-    Card(Modifier.fillMaxWidth().padding(top=14.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("深色主题",Modifier.weight(1f))
-                Switch(checked=dark,onCheckedChange=onDark)
+    Text("控制应用外观与本机网关安全。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(14.dp))
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text("外观",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+            Text("主题模式",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                listOf("system" to "跟随系统","light" to "浅色","dark" to "深色").forEach { (value,label) ->
+                    FilterChip(selected=themeMode==value,onClick={onThemeMode(value)},label={Text(label)})
+                }
             }
             HorizontalDivider()
+            Text("本机网关安全",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("本机 API Key 验证")
-                    Text(if(requireApiKey)"请求需要 Bearer Key" else "本机请求无需密钥",
+                    Text("API Key 验证",fontWeight=FontWeight.Medium)
+                    Text(if(requireApiKey)"请求需要 Bearer Key" else "本机回环请求无需密钥",
                         color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked=requireApiKey,onCheckedChange=onRequireApiKey)
             }
             HorizontalDivider()
-            Text("服务端口：8020",Modifier.padding(top=12.dp))
-            Text("默认仅监听 127.0.0.1。关闭 Key 仅建议在本机回环使用。",
-                color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("本机服务",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("监听地址")
+                    Text("127.0.0.1",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("仅本机",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+            }
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("服务端口")
+                    Text("不影响 Operit 的 8017 端口",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("8020",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+            }
         }
     }
     Spacer(Modifier.height(12.dp))
-    InfoCard("安全","本机访问 + 可选 Bearer Key","公网和局域网访问默认关闭")
-    InfoCard("日志","基础诊断","不记录聊天正文和凭证")
+    InfoCard("安全边界","本机回环 + 可选 Bearer Key","默认不开放局域网或公网访问；关闭 Key 仅建议在可信的本机回环环境使用。")
+    InfoCard("诊断","基础状态信息","不应记录聊天正文、API Key 或账号会话凭证。")
+    Text("GPT Gateway · Android",Modifier.padding(top=8.dp),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable private fun InfoCard(title:String,value:String,subtitle:String) {
