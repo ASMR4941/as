@@ -247,12 +247,12 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("供其他 App 使用",fontWeight=FontWeight.SemiBold)
             Text("Base URL  $address",style=MaterialTheme.typography.bodySmall)
-            Text("模型  \${provider.modelId.ifBlank { "请先配置 Provider" }}",style=MaterialTheme.typography.bodySmall)
-            Text("认证  \${if(requireApiKey) "Bearer API Key" else "无密钥（仅本机回环）"}",style=MaterialTheme.typography.bodySmall)
+            Text("模型  ${provider.modelId.ifBlank { "请先配置 Provider" }}",style=MaterialTheme.typography.bodySmall)
+            Text("认证  ${if(requireApiKey) "Bearer API Key" else "无密钥（仅本机回环）"}",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(
                 onClick={
                     val keyLine=if(requireApiKey) "API Key: $apiKey\n" else "API Key: (留空)\n"
-                    clipboard.setText(AnnotatedString("Base URL: $address\n\${keyLine}Model: \${provider.modelId}"))
+                    clipboard.setText(AnnotatedString("Base URL: $address\n${keyLine}Model: ${provider.modelId}"))
                     copied=true
                 },
                 modifier=Modifier.fillMaxWidth(),
