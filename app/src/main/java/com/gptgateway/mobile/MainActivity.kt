@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -467,6 +468,35 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     onPromptChange:(String)->Unit,onTest:()->Unit
 ) {
     var reveal by remember { mutableStateOf(false) }
+    var cookPassphrase by remember { mutableStateOf("") }
+    var cookMessage by remember { mutableStateOf<String?>(null) }
+    val context=LocalContext.current
+    val exportCookLauncher=rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if(uri!=null) {
+            try {
+                val raw=ChatGptSessionProvider.exportSessionForBackup(context)
+                val bytes=CookBackup.encrypt(raw,cookPassphrase.toCharArray())
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: throw IllegalStateException("无法写入备份文件。")
+                cookMessage="COOK 加密备份已导出。请妥善保管备份密码。"
+            } catch(e:Exception) { cookMessage=e.message ?: "COOK 导出失败。" }
+        }
+    }
+    val importCookLauncher=rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if(uri!=null) {
+            try {
+                val bytes=context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("无法读取备份文件。")
+                val raw=CookBackup.decrypt(bytes,cookPassphrase.toCharArray())
+                ChatGptSessionProvider.importSessionFromBackup(context,raw)
+                cookMessage="COOK 会话已导入。正在刷新账号状态。"
+            } catch(e:Exception) { cookMessage=e.message ?: "COOK 导入失败，请检查备份密码。" }
+        }
+    }
     val clipboard=LocalClipboardManager.current
     Text("连接",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Spacer(Modifier.height(14.dp))
@@ -521,6 +551,29 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Button(onClick=onSignIn,modifier=Modifier.fillMaxWidth()){Text("Continue with ChatGPT")}
             }
             if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            if(account?.connected==true) {
+                HorizontalDivider(Modifier.padding(vertical=12.dp))
+                Text("COOK · 会话备份与复用",fontWeight=FontWeight.SemiBold)
+                Text("将应用已授权的 ChatGPT 会话制作成加密备份，可在另一台已安装 GPT Gateway 的设备上恢复。备份包含敏感授权凭据，必须设置独立密码；不导出浏览器 Cookie。",
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value=cookPassphrase,onValueChange={cookPassphrase=it},
+                    modifier=Modifier.fillMaxWidth(),label={Text("COOK 备份密码（至少 10 位）")},
+                    visualTransformation=PasswordVisualTransformation(),singleLine=true
+                )
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick={exportCookLauncher.launch("gpt-gateway-cook-backup.cook")},
+                        modifier=Modifier.weight(1f),enabled=cookPassphrase.length>=10
+                    ) { Icon(Icons.Default.FileUpload,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("导出 COOK") }
+                    OutlinedButton(
+                        onClick={importCookLauncher.launch(arrayOf("application/octet-stream","application/*","*/*"))},
+                        modifier=Modifier.weight(1f),enabled=cookPassphrase.length>=10
+                    ) { Icon(Icons.Default.FileDownload,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("导入 COOK") }
+                }
+                if(cookMessage!=null) Text(cookMessage!!,style=MaterialTheme.typography.bodySmall,
+                    color=if(cookMessage!!.contains("失败")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
             if(account?.canUsePlan == true) {
                 HorizontalDivider(Modifier.padding(vertical=12.dp))
                 Text("真实模型连通性测试",fontWeight=FontWeight.SemiBold)
