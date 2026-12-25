@@ -55,6 +55,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     var models by remember { mutableStateOf<List<ChatGptModel>>(emptyList()) }
     var modelError by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    var selectedChatGptModel by remember { mutableStateOf<String?>(null) }
     var signInError by remember { mutableStateOf<String?>(null) }
     var testPrompt by remember { mutableStateOf("请只回复：GPT Gateway 真实模型连接成功。") }
     var testResponse by remember { mutableStateOf<String?>(null) }
@@ -136,16 +137,31 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                     )
                     2->ConnectionsScreen(
                         apiKey,providerConfig,account,signInError,onSignIn,onDisconnect,
+                        models,selectedChatGptModel,refreshing,modelError,
                         testPrompt,testResponse,testError,testing,
+                        onRefreshAccountModels={
+                            scope.launch {
+                                refreshing=true; modelError=null
+                                try {
+                                    models=ChatGptSessionProvider.refreshModels(context)
+                                    if (selectedChatGptModel !in models.map { it.slug }) selectedChatGptModel=models.firstOrNull()?.slug
+                                } catch(e:Exception) {
+                                    modelError=e.message ?: "账号模型目录刷新失败"
+                                } finally { refreshing=false }
+                            }
+                        },
+                        onSelectAccountModel={ selectedChatGptModel=it },
                         onPromptChange={ testPrompt=it },
                         onTest={
                             scope.launch {
                                 testing=true; testError=null; testResponse=null
                                 try {
-                                    val catalog=ChatGptSessionProvider.refreshModels(context)
+                                    val catalog=if(models.isEmpty()) ChatGptSessionProvider.refreshModels(context) else models
                                     models=catalog
-                                    val selected=catalog.firstOrNull()?.slug
+                                    val selected=selectedChatGptModel?.takeIf { id -> catalog.any { it.slug==id } }
+                                        ?: catalog.firstOrNull()?.slug
                                         ?: throw IllegalStateException("账号模型目录为空，暂时没有可测试的模型。")
+                                    selectedChatGptModel=selected
                                     testResponse=ChatGptSessionProvider.testInference(context,selected,testPrompt)
                                 } catch(e:Exception) {
                                     testError=e.message ?: "真实模型请求失败"
@@ -273,7 +289,9 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
 
 @Composable private fun ConnectionsScreen(
     apiKey:String,provider:OpenAIProviderConfig,account:ChatGptAccount?,error:String?,onSignIn:()->Unit,onDisconnect:()->Unit,
+    accountModels:List<ChatGptModel>,selectedAccountModel:String?,refreshingModels:Boolean,modelError:String?,
     testPrompt:String,testResponse:String?,testError:String?,testing:Boolean,
+    onRefreshAccountModels:()->Unit,onSelectAccountModel:(String)->Unit,
     onPromptChange:(String)->Unit,onTest:()->Unit
 ) {
     var reveal by remember { mutableStateOf(false) }
@@ -330,6 +348,30 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             }
             if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
             if(account?.canUsePlan == true) {
+                HorizontalDivider(Modifier.padding(vertical=12.dp))
+                Text("账号可用模型",fontWeight=FontWeight.SemiBold)
+                Text("从当前 ChatGPT 账号实时读取；目录可见不代表每个模型都一定有调用额度。",
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick=onRefreshAccountModels,enabled=!refreshingModels && !testing,modifier=Modifier.fillMaxWidth()) {
+                    if(refreshingModels) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                    else Icon(Icons.Default.Refresh,contentDescription=null)
+                    Spacer(Modifier.width(6.dp)); Text(if(refreshingModels)"正在刷新账号模型…" else "刷新账号模型目录")
+                }
+                if(modelError!=null) Text(modelError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                if(accountModels.isEmpty()) {
+                    Text("尚未读取账号模型目录。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    accountModels.forEach { item ->
+                        Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.displayName,fontWeight=FontWeight.Medium)
+                                Text(item.slug,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if(selectedAccountModel==item.slug) Icon(Icons.Default.CheckCircle,contentDescription="已选择",tint=MaterialTheme.colorScheme.primary)
+                            else TextButton(onClick={onSelectAccountModel(item.slug)}) { Text("选择") }
+                        }
+                    }
+                }
                 HorizontalDivider(Modifier.padding(vertical=12.dp))
                 Text("真实模型连通性测试",fontWeight=FontWeight.SemiBold)
                 Text("请求直接从 GPT Gateway 发往官方 Responses API，不经过 Operit 兼容接口。",
