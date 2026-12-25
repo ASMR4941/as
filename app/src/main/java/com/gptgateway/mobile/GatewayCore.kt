@@ -58,14 +58,15 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
                 return demoChat(input, model)
             }
             val requestedModel = input.optString("model", config.modelId)
-            if (requestedModel != config.modelId) return error(Response.Status.BAD_REQUEST, "model_not_configured", "请求的模型未配置。当前活动模型为：${config.modelId}")
-            forwardChat(input, config)
+            val allowedModels = ProviderStore.cachedModels(context).toSet() + config.modelId
+            if (requestedModel !in allowedModels) return error(Response.Status.BAD_REQUEST, "model_not_configured", "请求的模型不在上游真实模型目录中。请刷新模型列表。")
+            forwardChat(input, config, requestedModel)
         } catch (e: Exception) {
             error(Response.Status.INTERNAL_ERROR, "gateway_error", safeMessage(e))
         }
     }
 
-    private fun forwardChat(input: JSONObject, config: OpenAIProviderConfig): Response {
+    private fun forwardChat(input: JSONObject, config: OpenAIProviderConfig, modelId: String): Response {
         val endpoint = config.baseUrl.trimEnd('/') + "/chat/completions"
         val connection = java.net.URL(endpoint).openConnection() as java.net.HttpURLConnection
         connection.requestMethod = "POST"
@@ -75,7 +76,7 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
         connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
         connection.setRequestProperty("Content-Type", "application/json")
         connection.setRequestProperty("Accept", if (input.optBoolean("stream", false)) "text/event-stream" else "application/json")
-        input.put("model", config.modelId)
+        input.put("model", modelId)
         val payload = input.toString().toByteArray(Charsets.UTF_8)
         connection.setFixedLengthStreamingMode(payload.size)
         connection.outputStream.use { it.write(payload) }
