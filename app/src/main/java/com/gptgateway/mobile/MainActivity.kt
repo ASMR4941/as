@@ -62,7 +62,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     var testing by remember { mutableStateOf(false) }
     val context= LocalContext.current
     var providerConfig by remember { mutableStateOf(ProviderStore.load(context)) }
-    var providerModels by remember { mutableStateOf<List<ProviderModel>>(emptyList()) }
+    var providerModels by remember { mutableStateOf(ProviderStore.cachedModels(context).map(::ProviderModel)) }
     var providerError by remember { mutableStateOf<String?>(null) }
     var providerBusy by remember { mutableStateOf(false) }
     var requireApiKey by remember { mutableStateOf(context.getSharedPreferences("gateway_settings",0).getBoolean("require_api_key",true)) }
@@ -90,7 +90,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         }) { padding ->
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
                 when(tab) {
-                    0->HomeScreen(running,onStart,onStop)
+                    0->HomeScreen(running,onStart,onStop,providerConfig)
                     1->ModelsScreen(
                         providerConfig,providerModels,providerError,providerBusy,
                         onConfigChange={ providerConfig=it },
@@ -104,7 +104,11 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                         onRefresh={
                             scope.launch {
                                 providerBusy=true; providerError=null
-                                try { providerModels=ProviderStore.refreshModels(context) }
+                                try {
+                                    ProviderStore.save(context,providerConfig)
+                                    providerConfig=ProviderStore.load(context)
+                                    providerModels=ProviderStore.refreshModels(context)
+                                }
                                 catch(e:Exception) { providerError=e.message ?: "模型目录刷新失败" }
                                 finally { providerBusy=false }
                             }
@@ -149,7 +153,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     }
 }
 
-@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit) {
+@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit,provider:OpenAIProviderConfig) {
     val clipboard=LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     val address="http://127.0.0.1:${GatewayState.PORT}/v1"
@@ -178,7 +182,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
         }
     }
     Spacer(Modifier.height(18.dp))
-    InfoCard("兼容接口","Demo 模式","ChatGPT Plan 请求在本 App 内直接发起，不转发给第三方客户端")
+    InfoCard("上游 Provider",if(provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()) provider.name + " · " + provider.modelId else "尚未配置","在「模型」页面添加 OpenAI Compatible Provider 后即可转发真实请求")
     InfoCard("请求次数",GatewayState.requests.toString(),"当前进程统计")
 }
 
