@@ -54,7 +54,7 @@ class EventHub {
     const last = Number(req.headers["last-event-id"] || 0);
     for (const event of this.history) if (event.id > last) this.write(res, event);
     this.clients.add(res);
-    req.on("close", () => this.clients.delete(res));
+    req.on("close", () => { clearInterval(heartbeat); this.clients.delete(res); });
   }
 }
 
@@ -80,9 +80,8 @@ class CodexAppServer {
       const out = readline.createInterface({ input: proc.stdout });
       const err = readline.createInterface({ input: proc.stderr });
       out.on("line", (line) => this.onLine(line));
-      err.on("line", (line) => {
-        // Diagnostics only. Never write request bodies, credentials, or tokens here.
-        this.events.publish("bridge.diagnostic", { message: line.slice(0, 500) });
+      err.on("line", () => {
+        // Codex stderr can contain local paths or sensitive diagnostics; do not forward it.
       });
       proc.once("error", (error) => {
         this.ready = null;
@@ -118,7 +117,10 @@ class CodexAppServer {
           requestId: String(message.id), method, params: message.params || {}
         });
       } else {
-        this.events.publish("codex.server_request", { id: message.id, method, params: message.params || {} });
+        this.proc.stdin.write(JSON.stringify({
+          id: message.id,
+          error: { code: -32601, message: "Unsupported Codex client request." }
+        }) + "\\n");
       }
       return;
     }
