@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -257,13 +258,12 @@ fun ChatWorkspaceScreen(
     Text("本机加密保存对话。ChatGPT Plan 与 API Provider 分开计费、分开授权。",
         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     Spacer(Modifier.height(10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.SpaceBetween) {
         FilterChip(selected=route=="plan",onClick={route="plan"},enabled=account?.canUsePlan==true,label={Text("ChatGPT 账号")})
         FilterChip(selected=route=="provider",onClick={route="provider"},label={Text("API Provider")})
-        Spacer(Modifier.weight(1f))
         TextButton(onClick={ messages=emptyList(); ChatHistoryStore.clear(context); error=null }) { Text("清空") }
     }
-    InfoCard(
+    ChatInfoCard(
         if (route=="plan") "当前通道：ChatGPT Plan" else "当前通道：API Provider",
         if (route=="plan") selectedAccountModel ?: accountModels.firstOrNull()?.slug ?: "需要刷新账号模型"
         else ProviderStore.active(context)?.modelId ?: "尚未配置",
@@ -289,7 +289,7 @@ fun ChatWorkspaceScreen(
     if (attachments.isNotEmpty()) {
         attachments.forEachIndexed { index, item ->
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("📎 ${item.name}",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                Text("📎 ${item.name}",style=MaterialTheme.typography.bodySmall)
                 TextButton(onClick={attachments=attachments.filterIndexed { i, _ -> i!=index }}) { Text("移除") }
             }
         }
@@ -300,7 +300,7 @@ fun ChatWorkspaceScreen(
         label={Text("输入消息或语音转写")},placeholder={Text("可以先输入文字、添加文本文件，再一起发送…")},
         minLines=2,maxLines=5,enabled=!sending
     )
-    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
         IconButton(onClick={filePicker.launch(arrayOf("text/*","application/json","application/xml","text/csv"))},enabled=!sending) {
             Icon(Icons.Default.AttachFile,contentDescription="添加文本文件")
         }
@@ -312,7 +312,6 @@ fun ChatWorkspaceScreen(
             }
             try { voicePicker.launch(intent) } catch (_:Exception) { error="当前设备没有可用的语音识别服务。" }
         },enabled=!sending) { Icon(Icons.Default.Mic,contentDescription="语音输入") }
-        Spacer(Modifier.weight(1f))
         if(sending) {
             OutlinedButton(onClick={MobileChatClient.cancelActive();activeJob?.cancel()},enabled=true) {
                 Icon(Icons.Default.Stop,contentDescription=null); Text("停止")
@@ -383,4 +382,16 @@ private fun readTextAttachment(context: Context, uri: Uri): DraftTextAttachment?
         output.toString(Charsets.UTF_8.name())
     } ?: return null
     return DraftTextAttachment(name,content)
+}
+
+
+@Composable
+private fun ChatInfoCard(title:String,value:String,subtitle:String) {
+    Card(Modifier.fillMaxWidth().padding(vertical=6.dp),shape=RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+            Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
