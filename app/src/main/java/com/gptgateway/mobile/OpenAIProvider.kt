@@ -118,6 +118,7 @@ object ProviderStore {
         val config = active(context) ?: throw IllegalStateException("请先保存 Provider 配置。")
         val connection = URL("${normalizeBaseUrl(config.baseUrl)}/models").openConnection() as HttpURLConnection
         try {
+            connection.instanceFollowRedirects = false
             connection.requestMethod = "GET"
             connection.connectTimeout = 10000
             connection.readTimeout = 15000
