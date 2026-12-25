@@ -14,11 +14,12 @@ class GatewayService:Service() {
     override fun onCreate() {
         super.onCreate()
         GatewayState.apiKey=SecretStore.getOrCreateApiKey(this)
+        GatewayState.requireApiKey=getSharedPreferences("gateway_settings",MODE_PRIVATE).getBoolean("require_api_key",true)
         if (Build.VERSION.SDK_INT>=26) getSystemService(android.app.NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("gateway","Gateway service",android.app.NotificationManager.IMPORTANCE_LOW))
         startForeground(1001,notification("Starting local gateway"))
         try {
-            server=GatewayHttpServer().also { it.start(NanoHTTPD.SOCKET_READ_TIMEOUT,false) }
+            server=GatewayHttpServer(this).also { it.start(NanoHTTPD.SOCKET_READ_TIMEOUT,false) }
             GatewayState.running=true
         } catch (_:Exception) { GatewayState.running=false; stopSelf() }
     }

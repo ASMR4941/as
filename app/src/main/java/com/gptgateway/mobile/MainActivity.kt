@@ -19,11 +19,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity:ComponentActivity() {
     private val permission=registerForActivityResult(ActivityResultContracts.RequestPermission()){}
@@ -31,17 +34,51 @@ class MainActivity:ComponentActivity() {
         super.onCreate(savedInstanceState)
         if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        setContent { GatewayApp({ ContextCompat.startForegroundService(this,Intent(this,GatewayService::class.java)) },{ stopService(Intent(this,GatewayService::class.java)) }) }
+        setContent {
+            GatewayApp(
+                onStart={ ContextCompat.startForegroundService(this,Intent(this,GatewayService::class.java)) },
+                onStop={ stopService(Intent(this,GatewayService::class.java)) },
+                onSignIn={ ChatGptSessionProvider.beginSignIn(this) },
+                onDisconnect={ ChatGptSessionProvider.disconnect(this) }
+            )
+        }
     }
 }
 
 @Composable
-private fun GatewayApp(onStart:()->Unit,onStop:()->Unit) {
+private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisconnect:()->Unit) {
     var tab by remember { mutableIntStateOf(0) }
     var dark by remember { mutableStateOf(true) }
     var running by remember { mutableStateOf(GatewayState.running) }
     var apiKey by remember { mutableStateOf(GatewayState.apiKey) }
-    LaunchedEffect(Unit) { while(true) { running=GatewayState.running; apiKey=GatewayState.apiKey; delay(500) } }
+    var account by remember { mutableStateOf<ChatGptAccount?>(null) }
+    var models by remember { mutableStateOf<List<ChatGptModel>>(emptyList()) }
+    var modelError by remember { mutableStateOf<String?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
+    var selectedChatGptModel by remember { mutableStateOf<String?>(null) }
+    var signInError by remember { mutableStateOf<String?>(null) }
+    var testPrompt by remember { mutableStateOf("请只回复：GPT Gateway 真实模型连接成功。") }
+    var testResponse by remember { mutableStateOf<String?>(null) }
+    var testError by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    val context= LocalContext.current
+    var providerConfig by remember { mutableStateOf(ProviderStore.load(context)) }
+    var providerModels by remember { mutableStateOf(ProviderStore.cachedModels(context).map(::ProviderModel)) }
+    var providerError by remember { mutableStateOf<String?>(null) }
+    var providerBusy by remember { mutableStateOf(false) }
+    var providerTestBusy by remember { mutableStateOf(false) }
+    var providerTestResult by remember { mutableStateOf<String?>(null) }
+    var requireApiKey by remember { mutableStateOf(context.getSharedPreferences("gateway_settings",0).getBoolean("require_api_key",true)) }
+    val scope= rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        while(true) {
+            running=GatewayState.running
+            apiKey=GatewayState.apiKey
+            account=ChatGptSessionProvider.status(context)
+            signInError=ChatGptSessionProvider.error()
+            delay(700)
+        }
+    }
     val scheme=if(dark) darkColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF36B98A),background=androidx.compose.ui.graphics.Color(0xFF101319),surface=androidx.compose.ui.graphics.Color(0xFF1B222B))
         else lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF168B68))
     MaterialTheme(colorScheme=scheme) {
@@ -56,55 +93,227 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit) {
         }) { padding ->
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
                 when(tab) {
-                    0->HomeScreen(running,onStart,onStop)
-                    1->ModelsScreen()
-                    2->ConnectionsScreen(apiKey)
-                    else->SettingsScreen(dark){dark=it}
+                    0->HomeScreen(running,onStart,onStop,providerConfig)
+                    1->ModelsScreen(
+                        providerConfig,providerModels,providerError,providerBusy,providerTestBusy,providerTestResult,
+                        onConfigChange={ providerConfig=it },
+                        onSave={
+                            try {
+                                ProviderStore.save(context,providerConfig)
+                                providerConfig=ProviderStore.load(context)
+                                providerModels=ProviderStore.cachedModels(context).map(::ProviderModel)
+                                providerError="Provider 配置已安全保存。"
+                            } catch(e:Exception) { providerError=e.message ?: "保存失败" }
+                        },
+                        onRefresh={
+                            scope.launch {
+                                providerBusy=true; providerError=null
+                                try {
+                                    ProviderStore.save(context,providerConfig)
+                                    providerConfig=ProviderStore.load(context)
+                                    providerModels=ProviderStore.refreshModels(context)
+                                }
+                                catch(e:Exception) { providerError=e.message ?: "模型目录刷新失败" }
+                                finally { providerBusy=false }
+                            }
+                        },
+                        onSelectModel={ id ->
+                            providerConfig=providerConfig.copy(modelId=id)
+                            try { ProviderStore.save(context,providerConfig); providerError="已切换活动模型。"; providerTestResult=null }
+                            catch(e:Exception) { providerError=e.message ?: "模型切换失败" }
+                        },
+                        onTestProvider={
+                            scope.launch {
+                                providerTestBusy=true; providerError=null; providerTestResult=null
+                                try {
+                                    ProviderStore.save(context,providerConfig)
+                                    providerConfig=ProviderStore.load(context)
+                                    providerModels=ProviderStore.cachedModels(context).map(::ProviderModel)
+                                    providerTestResult=ProviderStore.testChat(context)
+                                } catch(e:Exception) { providerError=e.message ?: "聊天接口测试失败" }
+                                finally { providerTestBusy=false }
+                            }
+                        }
+                    )
+                    2->ConnectionsScreen(
+                        apiKey,providerConfig,account,signInError,onSignIn,onDisconnect,
+                        models,selectedChatGptModel,refreshing,modelError,
+                        testPrompt,testResponse,testError,testing,
+                        onRefreshAccountModels={
+                            scope.launch {
+                                refreshing=true; modelError=null
+                                try {
+                                    models=ChatGptSessionProvider.refreshModels(context)
+                                    if (selectedChatGptModel == null || models.none { it.slug == selectedChatGptModel }) selectedChatGptModel=models.firstOrNull()?.slug
+                                } catch(e:Exception) {
+                                    modelError=e.message ?: "账号模型目录刷新失败"
+                                } finally { refreshing=false }
+                            }
+                        },
+                        onSelectAccountModel={ selectedChatGptModel=it },
+                        onPromptChange={ testPrompt=it },
+                        onTest={
+                            scope.launch {
+                                testing=true; testError=null; testResponse=null
+                                try {
+                                    val catalog=if(models.isEmpty()) ChatGptSessionProvider.refreshModels(context) else models
+                                    models=catalog
+                                    val selected=selectedChatGptModel?.takeIf { id -> catalog.any { it.slug==id } }
+                                        ?: catalog.firstOrNull()?.slug
+                                        ?: throw IllegalStateException("账号模型目录为空，暂时没有可测试的模型。")
+                                    selectedChatGptModel=selected
+                                    testResponse=ChatGptSessionProvider.testInference(context,selected,testPrompt)
+                                } catch(e:Exception) {
+                                    testError=e.message ?: "真实模型请求失败"
+                                } finally { testing=false }
+                            }
+                        }
+                    )
+                    else->SettingsScreen(
+                        dark, { dark=it },
+                        requireApiKey,
+                        { enabled ->
+                            requireApiKey=enabled
+                            GatewayState.requireApiKey=enabled
+                            context.getSharedPreferences("gateway_settings",0).edit().putBoolean("require_api_key",enabled).apply()
+                        }
+                    )
                 }
             }
         }
     }
 }
 
-@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit) {
+@Composable private fun HomeScreen(running:Boolean,onStart:()->Unit,onStop:()->Unit,provider:OpenAIProviderConfig) {
+    val clipboard=LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    val address="http://127.0.0.1:${GatewayState.PORT}/v1"
     Text("GPT Gateway",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Text("MOBILE AI GATEWAY",color=MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(20.dp))
     Card(shape=RoundedCornerShape(22.dp)) {
         Column(Modifier.fillMaxWidth().padding(20.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("Gateway Service",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                Text("Gateway 服务",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
                 AssistChip(onClick={},label={Text(if(running)"运行中" else "已停止")})
             }
             Text(if(running)"ONLINE" else "OFFLINE",style=MaterialTheme.typography.headlineLarge,color=if(running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,fontWeight=FontWeight.Bold)
             Text("127.0.0.1 · Port 8020",color=MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(onClick=onStart,Modifier.weight(1f),enabled=!running){Text("启动服务")}
-                OutlinedButton(onClick=onStop,Modifier.weight(1f),enabled=running){Text("停止服务")}
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                Button(onClick={if(running) onStop() else onStart()},Modifier.weight(1f),
+                    colors=ButtonDefaults.buttonColors(containerColor=if(running) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)) {
+                    Icon(if(running) Icons.Default.Stop else Icons.Default.PlayArrow,contentDescription=null)
+                    Spacer(Modifier.width(6.dp)); Text(if(running)"停止服务" else "启动服务")
+                }
+                OutlinedButton(onClick={clipboard.setText(AnnotatedString(address));copied=true},Modifier.weight(1f)) {
+                    Icon(Icons.Default.ContentCopy,contentDescription=null); Spacer(Modifier.width(6.dp)); Text(if(copied)"已复制" else "复制地址")
+                }
             }
         }
     }
     Spacer(Modifier.height(18.dp))
-    InfoCard("当前模型",GatewayState.MODEL,"本地 Demo 模型，不是真实 GPT")
-    InfoCard("API 地址","http://127.0.0.1:${GatewayState.PORT}/v1","供 OpenAI Compatible 客户端使用")
+    InfoCard("上游 Provider",if(provider.apiKey.isNotBlank() && provider.modelId.isNotBlank()) provider.name + " · " + provider.modelId else "尚未配置","在「模型」页面添加 OpenAI Compatible Provider 后即可转发真实请求")
     InfoCard("请求次数",GatewayState.requests.toString(),"当前进程统计")
 }
 
-@Composable private fun ModelsScreen() {
-    Text("模型中心",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+@Composable private fun ModelsScreen(
+    config:OpenAIProviderConfig,
+    models:List<ProviderModel>,
+    error:String?,
+    busy:Boolean,
+    testBusy:Boolean,
+    testResult:String?,
+    onConfigChange:(OpenAIProviderConfig)->Unit,
+    onSave:()->Unit,
+    onRefresh:()->Unit,
+    onSelectModel:(String)->Unit,
+    onTestProvider:()->Unit
+) {
+    Text("模型与 Provider",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+    Text("配置一个 OpenAI Compatible 上游，让本机网关转发真实请求。",
+        color=MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(14.dp))
-    InfoCard("Gateway Demo",GatewayState.MODEL,"本地测试，无上游费用")
-    InfoCard("GPT-6.2 / GPT-6.3","尚未连接","接入后按账号实际权限显示")
-    InfoCard("限时 / 优惠模型","动态发现","仅展示上游可验证的模型与权限")
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            Text("上游 Provider",fontWeight=FontWeight.SemiBold)
+            OutlinedTextField(value=config.name,onValueChange={onConfigChange(config.copy(name=it))},
+                modifier=Modifier.fillMaxWidth(),label={Text("名称")},singleLine=true)
+            OutlinedTextField(value=config.baseUrl,onValueChange={onConfigChange(config.copy(baseUrl=it))},
+                modifier=Modifier.fillMaxWidth(),label={Text("Base URL")},placeholder={Text("https://api.openai.com/v1")},singleLine=true)
+            OutlinedTextField(value=config.apiKey,onValueChange={onConfigChange(config.copy(apiKey=it))},
+                modifier=Modifier.fillMaxWidth(),label={Text("上游 API Key")},singleLine=true,
+                visualTransformation=PasswordVisualTransformation())
+            OutlinedTextField(value=config.modelId,onValueChange={onConfigChange(config.copy(modelId=it))},
+                modifier=Modifier.fillMaxWidth(),label={Text("模型 ID")},placeholder={Text("填写服务商实际提供的模型 ID")},singleLine=true)
+            Text("密钥使用 Android Keystore 加密保存。ChatGPT 订阅授权不会被转发给第三方。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(onClick=onSave,modifier=Modifier.fillMaxWidth(),
+                enabled=config.baseUrl.isNotBlank() && config.apiKey.isNotBlank() && config.modelId.isNotBlank()) {
+                Icon(Icons.Default.Save,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("保存 Provider")
+            }
+            OutlinedButton(onClick=onRefresh,modifier=Modifier.fillMaxWidth(),enabled=!busy && !testBusy && config.apiKey.isNotBlank() && config.baseUrl.isNotBlank()) {
+                if(busy) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                else Icon(Icons.Default.Refresh,contentDescription=null)
+                Spacer(Modifier.width(6.dp)); Text(if(busy)"正在读取模型…" else "测试认证并刷新模型")
+            }
+            OutlinedButton(onClick=onTestProvider,modifier=Modifier.fillMaxWidth(),enabled=!busy && !testBusy && config.apiKey.isNotBlank() && config.modelId.isNotBlank()) {
+                if(testBusy) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                else Icon(Icons.Default.Send,contentDescription=null)
+                Spacer(Modifier.width(6.dp)); Text(if(testBusy)"正在发送真实测试请求…" else "测试真实聊天请求")
+            }
+            if(testResult!=null) Text("聊天测试成功：$testResult",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodySmall)
+            if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    Text("上游返回的模型",fontWeight=FontWeight.SemiBold)
+    if(models.isEmpty()) {
+        InfoCard("尚未读取模型","保存配置后刷新","如果服务商不支持模型目录，也可以手动填写模型 ID。")
+    } else {
+        models.forEach { model ->
+            Card(Modifier.fillMaxWidth().padding(bottom=8.dp),shape=RoundedCornerShape(14.dp)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(model.id,fontWeight=FontWeight.Medium)
+                        Text(if(model.id==config.modelId)"当前使用" else "点击设为活动模型",
+                            style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if(model.id==config.modelId) Icon(Icons.Default.CheckCircle,contentDescription="当前模型",tint=MaterialTheme.colorScheme.primary)
+                    else TextButton(onClick={onSelectModel(model.id)}) { Text("使用") }
+                }
+            }
+        }
+    }
 }
 
-@Composable private fun ConnectionsScreen(apiKey:String) {
+@Composable private fun ConnectionsScreen(
+    apiKey:String,provider:OpenAIProviderConfig,account:ChatGptAccount?,error:String?,onSignIn:()->Unit,onDisconnect:()->Unit,
+    accountModels:List<ChatGptModel>,selectedAccountModel:String?,refreshingModels:Boolean,modelError:String?,
+    testPrompt:String,testResponse:String?,testError:String?,testing:Boolean,
+    onRefreshAccountModels:()->Unit,onSelectAccountModel:(String)->Unit,
+    onPromptChange:(String)->Unit,onTest:()->Unit
+) {
     var reveal by remember { mutableStateOf(false) }
     val clipboard=LocalClipboardManager.current
-    Text("连接管理",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+    Text("连接",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Spacer(Modifier.height(14.dp))
-    InfoCard("Operit 地址","http://127.0.0.1:${GatewayState.PORT}/v1","OpenAI Compatible")
+    InfoCard("本机兼容接口","http://127.0.0.1:${GatewayState.PORT}/v1","使用已配置的 OpenAI Compatible Provider 转发；ChatGPT Plan 凭证不会转交给第三方")
+    Card(Modifier.fillMaxWidth().padding(bottom=10.dp),shape=RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Operit 连接参数",fontWeight=FontWeight.SemiBold)
+            Text("Base URL  http://127.0.0.1:${GatewayState.PORT}/v1",style=MaterialTheme.typography.bodySmall)
+            Text("模型  ${provider.modelId.ifBlank { GatewayState.MODEL }}",style=MaterialTheme.typography.bodySmall)
+            Text("认证  ${if(GatewayState.requireApiKey) "需要本机 API Key" else "无密钥模式"}",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick={
+                val localKey = if (GatewayState.requireApiKey) apiKey else ""
+                val all = "Base URL: http://127.0.0.1:${GatewayState.PORT}/v1\nAPI Key: ${localKey}\nModel: ${provider.modelId.ifBlank { GatewayState.MODEL }}"
+                clipboard.setText(AnnotatedString(all))
+            },modifier=Modifier.fillMaxWidth(),enabled=apiKey.isNotBlank() || !GatewayState.requireApiKey) {
+                Icon(Icons.Default.ContentCopy,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("一键复制 Operit 参数")
+            }
+        }
+    }
     Card(Modifier.fillMaxWidth().padding(bottom=10.dp),shape=RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("本机 API Key",color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -113,14 +322,81 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit) {
                 OutlinedButton(onClick={reveal=!reveal},enabled=apiKey.isNotBlank()){Text(if(reveal)"隐藏" else "显示")}
                 Button(onClick={if(apiKey.isNotBlank())clipboard.setText(AnnotatedString(apiKey))},enabled=apiKey.isNotBlank()){Text("复制 Key")}
             }
-            Text("密钥使用 Android Keystore 加密保存。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("本机密钥与 ChatGPT 账号授权相互独立。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    InfoCard("ChatGPT 账号连接","研究中","不读取或复制浏览器 Cookie")
-    InfoCard("OpenAI API","未配置","API 计费与 ChatGPT Plus 订阅分开")
+    Card(Modifier.fillMaxWidth().padding(bottom=10.dp),shape=RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("ChatGPT 账号",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                AssistChip(onClick={},label={Text(if(account?.connected==true)"已连接" else "未连接")})
+            }
+            Text("重要：此账号授权仅用于 GPT Gateway 应用内的模型目录与请求测试，不会转交给 Operit。Operit 需要独立的 API Provider，或由 Operit 自身实现官方授权。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(account?.connected==true) {
+                Text(account.email.ifBlank { "已验证账号" })
+                Text(if(account.canUsePlan)"已获得 ChatGPT Plan 使用授权" else "仅完成身份登录，尚未获得 Plan 使用权限",
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                if(!account.canUsePlan) {
+                    Text("当前仅完成身份登录。重新授权并允许 Plan 使用权限后才能调用真实模型。",
+                        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+                    Button(onClick=onSignIn,modifier=Modifier.fillMaxWidth()){Text("重新授权 Plan 使用权限")}
+                }
+                OutlinedButton(onClick=onDisconnect){Text("断开账号")}
+            } else {
+                Text("使用系统浏览器进行官方授权；GPT Gateway 不收集手机号。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick=onSignIn,modifier=Modifier.fillMaxWidth()){Text("Continue with ChatGPT")}
+            }
+            if(error!=null) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            if(account?.canUsePlan == true) {
+                HorizontalDivider(Modifier.padding(vertical=12.dp))
+                Text("账号可用模型",fontWeight=FontWeight.SemiBold)
+                Text("从当前 ChatGPT 账号实时读取；目录可见不代表每个模型都一定有调用额度。",
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick=onRefreshAccountModels,enabled=!refreshingModels && !testing,modifier=Modifier.fillMaxWidth()) {
+                    if(refreshingModels) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
+                    else Icon(Icons.Default.Refresh,contentDescription=null)
+                    Spacer(Modifier.width(6.dp)); Text(if(refreshingModels)"正在刷新账号模型…" else "刷新账号模型目录")
+                }
+                if(modelError!=null) Text(modelError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                if(accountModels.isEmpty()) {
+                    Text("尚未读取账号模型目录。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    accountModels.forEach { item ->
+                        Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.displayName,fontWeight=FontWeight.Medium)
+                                Text(item.slug,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if(selectedAccountModel==item.slug) Icon(Icons.Default.CheckCircle,contentDescription="已选择",tint=MaterialTheme.colorScheme.primary)
+                            else TextButton(onClick={onSelectAccountModel(item.slug)}) { Text("选择") }
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical=12.dp))
+                Text("真实模型连通性测试",fontWeight=FontWeight.SemiBold)
+                Text("请求直接从 GPT Gateway 发往官方 Responses API，不经过 Operit 兼容接口。",
+                    style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value=testPrompt,onValueChange=onPromptChange,
+                    modifier=Modifier.fillMaxWidth(),label={Text("测试消息")},
+                    enabled=!testing,singleLine=false,minLines=2
+                )
+                Button(onClick=onTest,enabled=!testing && testPrompt.isNotBlank(),modifier=Modifier.fillMaxWidth()) {
+                    if(testing) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+                    else Icon(Icons.Default.Send,contentDescription=null)
+                    Spacer(Modifier.width(8.dp)); Text(if(testing)"正在请求真实模型…" else "发送真实测试请求")
+                }
+                if(testResponse!=null) InfoCard("真实模型回复",testResponse,"已收到 response.completed")
+                if(testError!=null) Text(testError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            }
+            Text("如果 OpenAI 对账号本身强制要求手机号验证，应用不会尝试绕过。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
-@Composable private fun SettingsScreen(dark:Boolean,onDark:(Boolean)->Unit) {
+@Composable private fun SettingsScreen(dark:Boolean,onDark:(Boolean)->Unit,requireApiKey:Boolean,onRequireApiKey:(Boolean)->Unit) {
     Text("设置",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Card(Modifier.fillMaxWidth().padding(top=14.dp)) {
         Column(Modifier.padding(16.dp)) {
@@ -129,13 +405,23 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit) {
                 Switch(checked=dark,onCheckedChange=onDark)
             }
             HorizontalDivider()
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("本机 API Key 验证")
+                    Text(if(requireApiKey)"请求需要 Bearer Key" else "本机请求无需密钥",
+                        color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked=requireApiKey,onCheckedChange=onRequireApiKey)
+            }
+            HorizontalDivider()
             Text("服务端口：8020",Modifier.padding(top=12.dp))
-            Text("默认仅监听 127.0.0.1",color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("默认仅监听 127.0.0.1。关闭 Key 仅建议在本机回环使用。",
+                color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     Spacer(Modifier.height(12.dp))
-    InfoCard("安全","本机访问 + Bearer Key","公网和局域网访问默认关闭")
-    InfoCard("日志","基础诊断","首版不记录聊天正文和凭证")
+    InfoCard("安全","本机访问 + 可选 Bearer Key","公网和局域网访问默认关闭")
+    InfoCard("日志","基础诊断","不记录聊天正文和凭证")
 }
 
 @Composable private fun InfoCard(title:String,value:String,subtitle:String) {
