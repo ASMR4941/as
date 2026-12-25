@@ -230,9 +230,58 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     onSelectModel:(String)->Unit,
     onTestProvider:()->Unit
 ) {
+    val context = LocalContext.current
+    var profiles by remember { mutableStateOf(ProviderProfileRegistry.profiles(context)) }
+    var selectedProfileId by remember { mutableStateOf(ProviderProfileRegistry.activeId(context)) }
+    var profileMenuExpanded by remember { mutableStateOf(false) }
+    var visibleModels by remember { mutableStateOf(models) }
+    LaunchedEffect(models) { visibleModels = models }
+    LaunchedEffect(selectedProfileId) {
+        visibleModels = ProviderProfileRegistry.cachedModels(context).map(::ProviderModel)
+    }
     Text("模型与 Provider",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-    Text("配置一个 OpenAI Compatible 上游，让本机网关转发真实请求。",
+    Text("管理多个独立的 API 服务商配置。切换活动 Provider 后，本机兼容接口会使用对应配置。",
         color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(10.dp))
+    Card(Modifier.fillMaxWidth(), shape=RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("活动 Provider", fontWeight=FontWeight.SemiBold)
+            Box {
+                OutlinedButton(onClick={ profileMenuExpanded=true }, modifier=Modifier.fillMaxWidth()) {
+                    Text(profiles.firstOrNull { it.id==selectedProfileId }?.config?.name
+                        ?: "选择 Provider", modifier=Modifier.weight(1f))
+                    Icon(Icons.Default.ExpandMore, contentDescription=null)
+                }
+                DropdownMenu(expanded=profileMenuExpanded,onDismissRequest={profileMenuExpanded=false}) {
+                    profiles.forEach { profile ->
+                        DropdownMenuItem(
+                            text={ Text(profile.config.name.ifBlank { "未命名 Provider" }) },
+                            leadingIcon={ if(profile.id==selectedProfileId) Icon(Icons.Default.Check,contentDescription=null) },
+                            onClick={
+                                ProviderProfileRegistry.select(context,profile.id)
+                                selectedProfileId=profile.id
+                                onConfigChange(profile.config)
+                                profileMenuExpanded=false
+                            }
+                        )
+                    }
+                }
+            }
+            OutlinedButton(onClick={
+                val profile=ProviderProfileRegistry.add(context)
+                profiles=ProviderProfileRegistry.profiles(context)
+                selectedProfileId=profile.id
+                visibleModels=emptyList()
+                onConfigChange(profile.config)
+            },modifier=Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Add,contentDescription=null)
+                Spacer(Modifier.width(6.dp))
+                Text("新增 Provider 配置")
+            }
+            Text("每个 Provider 独立保存 API Key 和模型目录；ChatGPT Plan 授权不属于此列表。",
+                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
     Spacer(Modifier.height(14.dp))
     Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -248,7 +297,11 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 modifier=Modifier.fillMaxWidth(),label={Text("模型 ID")},placeholder={Text("填写服务商实际提供的模型 ID")},singleLine=true)
             Text("密钥使用 Android Keystore 加密保存。ChatGPT 订阅授权不会被转发给第三方。",
                 style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick=onSave,modifier=Modifier.fillMaxWidth(),
+            Button(onClick={
+                onSave()
+                profiles=ProviderProfileRegistry.profiles(context)
+                selectedProfileId=ProviderProfileRegistry.activeId(context)
+            },modifier=Modifier.fillMaxWidth(),
                 enabled=config.baseUrl.isNotBlank() && config.apiKey.isNotBlank() && config.modelId.isNotBlank()) {
                 Icon(Icons.Default.Save,contentDescription=null); Spacer(Modifier.width(6.dp)); Text("保存 Provider")
             }
@@ -268,10 +321,10 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     }
     Spacer(Modifier.height(14.dp))
     Text("上游返回的模型",fontWeight=FontWeight.SemiBold)
-    if(models.isEmpty()) {
+    if(visibleModels.isEmpty()) {
         InfoCard("尚未读取模型","保存配置后刷新","如果服务商不支持模型目录，也可以手动填写模型 ID。")
     } else {
-        models.forEach { model ->
+        visibleModels.forEach { model ->
             Card(Modifier.fillMaxWidth().padding(bottom=8.dp),shape=RoundedCornerShape(14.dp)) {
                 Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
