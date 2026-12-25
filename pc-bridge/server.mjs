@@ -57,7 +57,14 @@ class EventHub {
       for (const event of this.history) if (event.id > last) this.write(res, event);
     }
     this.clients.add(res);
-    req.on("close", () => { clearInterval(heartbeat); this.clients.delete(res); });
+    const heartbeat = setInterval(() => {
+      if (!res.destroyed && !res.writableEnded) res.write(": keep-alive\n\n");
+    }, 25_000);
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      this.clients.delete(res);
+    };
+    res.once("close", cleanup);
   }
 }
 
@@ -123,7 +130,7 @@ class CodexAppServer {
         this.proc.stdin.write(JSON.stringify({
           id: message.id,
           error: { code: -32601, message: "Unsupported Codex client request." }
-        }) + "\\n");
+        }) + "\n");
       }
       return;
     }
