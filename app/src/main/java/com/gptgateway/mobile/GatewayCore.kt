@@ -24,8 +24,16 @@ object GatewayState {
  */
 class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", GatewayState.PORT) {
     override fun serve(session: IHTTPSession): Response {
-        if (session.uri == "/health" && session.method == Method.GET)
-            return json(Response.Status.OK, JSONObject().put("status", "ok").put("port", GatewayState.PORT))
+        if (session.uri == "/health" && session.method == Method.GET) {
+            val provider = ProviderStore.active(context)
+            return json(Response.Status.OK, JSONObject()
+                .put("status", "ok")
+                .put("service", "gpt-gateway")
+                .put("port", GatewayState.PORT)
+                .put("provider_configured", provider != null)
+                .put("model", provider?.modelId ?: JSONObject.NULL)
+                .put("api_key_required", GatewayState.requireApiKey))
+        }
         if (!session.uri.startsWith("/v1/")) return error(Response.Status.NOT_FOUND, "not_found", "Route not found")
         if (GatewayState.requireApiKey && (session.headers["authorization"] ?: "") != "Bearer ${GatewayState.apiKey}")
             return error(Response.Status.UNAUTHORIZED, "invalid_api_key", "Missing or invalid API key")
@@ -36,8 +44,9 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
 
     private fun models(): Response {
         val config = ProviderStore.active(context)
-        val ids = if (config == null) listOf(GatewayState.MODEL) else
-            ProviderStore.cachedModels(context).ifEmpty { listOf(config.modelId) }
+            ?: return error(Response.Status.SERVICE_UNAVAILABLE, "provider_not_configured",
+                "尚未配置真实的 API Provider。请先在 GPT Gateway 的「模型」页面配置上游服务商。")
+        val ids = ProviderStore.cachedModels(context).ifEmpty { listOf(config.modelId) }
         val data = JSONArray()
         ids.forEach { id ->
             data.put(JSONObject().put("id", id).put("object", "model")
@@ -60,11 +69,8 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
             }
             val input = JSONObject(rawBody)
             val config = ProviderStore.active(context)
-            if (config == null) {
-                val model = input.optString("model", GatewayState.MODEL)
-                if (model != GatewayState.MODEL) return error(Response.Status.BAD_REQUEST, "provider_not_configured", "请先在「模型」页面配置一个真实的 OpenAI Compatible Provider。")
-                return demoChat(input, model)
-            }
+                ?: return error(Response.Status.SERVICE_UNAVAILABLE, "provider_not_configured",
+                    "尚未配置真实的 API Provider。当前网关不会返回模拟回复，请先在「模型」页面配置上游服务商。")
             val requestedModel = input.optString("model", config.modelId)
             val allowedModels = ProviderStore.cachedModels(context).toSet() + config.modelId
             if (requestedModel !in allowedModels) return error(Response.Status.BAD_REQUEST, "model_not_configured", "请求的模型不在上游真实模型目录中。请刷新模型列表。")
@@ -118,39 +124,6 @@ class GatewayHttpServer(private val context: Context) : NanoHTTPD("127.0.0.1", G
             throw e
         }
     }
-    private fun demoChat(input: JSONObject, model: String): Response {
-        val messages = input.optJSONArray("messages") ?: JSONArray()
-        var prompt = "Hello"
-        for (i in messages.length() - 1 downTo 0) {
-            val m = messages.optJSONObject(i) ?: continue
-            if (m.optString("role") == "user") {
-                prompt = m.optString("content", "Hello")
-                break
-            }
-        }
-        GatewayState.requests++
-        val answer = "[GPT Gateway demo] Received: $prompt"
-        val id = "chatcmpl-${UUID.randomUUID()}"
-        val created = System.currentTimeMillis() / 1000
-        if (input.optBoolean("stream", false)) {
-            val chunk = chatChunk(id, created, model, JSONObject().put("content", answer), JSONObject.NULL)
-            val end = chatChunk(id, created, model, JSONObject(), "stop")
-            val sse = "data: $chunk\n\ndata: $end\n\ndata: [DONE]\n\n"
-            return newFixedLengthResponse(Response.Status.OK, "text/event-stream; charset=utf-8", sse)
-        }
-        val result = JSONObject().put("id", id).put("object", "chat.completion")
-            .put("created", created).put("model", model)
-            .put("choices", JSONArray().put(JSONObject().put("index", 0)
-                .put("message", JSONObject().put("role", "assistant").put("content", answer))
-                .put("finish_reason", "stop")))
-        return json(Response.Status.OK, result)
-    }
-
-    private fun chatChunk(id: String, created: Long, model: String, delta: JSONObject, finish: Any): JSONObject =
-        JSONObject().put("id", id).put("object", "chat.completion.chunk").put("created", created)
-            .put("model", model).put("choices", JSONArray().put(JSONObject().put("index", 0)
-                .put("delta", delta).put("finish_reason", finish)))
-
     private fun readBounded(input: java.io.InputStream, maxBytes: Int): String {
         val output = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(8192)
