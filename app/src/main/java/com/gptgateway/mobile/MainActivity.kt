@@ -65,6 +65,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     var providerModels by remember { mutableStateOf<List<ProviderModel>>(emptyList()) }
     var providerError by remember { mutableStateOf<String?>(null) }
     var providerBusy by remember { mutableStateOf(false) }
+    var requireApiKey by remember { mutableStateOf(context.getSharedPreferences("gateway_settings",0).getBoolean("require_api_key",true)) }
     val scope= rememberCoroutineScope()
     LaunchedEffect(Unit) {
         while(true) {
@@ -133,7 +134,15 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                             }
                         }
                     )
-                    else->SettingsScreen(dark){dark=it}
+                    else->SettingsScreen(
+                        dark, { dark=it },
+                        requireApiKey,
+                        { enabled ->
+                            requireApiKey=enabled
+                            GatewayState.requireApiKey=enabled
+                            context.getSharedPreferences("gateway_settings",0).edit().putBoolean("require_api_key",enabled).apply()
+                        }
+                    )
                 }
             }
         }
@@ -244,7 +253,7 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
     val clipboard=LocalClipboardManager.current
     Text("连接",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Spacer(Modifier.height(14.dp))
-    InfoCard("本机兼容接口","http://127.0.0.1:${GatewayState.PORT}/v1","仅 Demo 测试；不会把 ChatGPT Plan 凭证转交给 Operit 等第三方客户端")
+    InfoCard("本机兼容接口","http://127.0.0.1:${GatewayState.PORT}/v1","使用已配置的 OpenAI Compatible Provider 转发；ChatGPT Plan 凭证不会转交给第三方")
     Card(Modifier.fillMaxWidth().padding(bottom=10.dp),shape=RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("本机 API Key",color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -299,10 +308,10 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             Text("如果 OpenAI 对账号本身强制要求手机号验证，应用不会尝试绕过。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    InfoCard("OpenAI API Key","独立 Provider，尚未配置","与 ChatGPT 订阅授权和计费分开")
+    InfoCard("OpenAI API Key","请在「模型」页面配置","支持自定义 Base URL、API Key 和实际模型 ID")
 }
 
-@Composable private fun SettingsScreen(dark:Boolean,onDark:(Boolean)->Unit) {
+@Composable private fun SettingsScreen(dark:Boolean,onDark:(Boolean)->Unit,requireApiKey:Boolean,onRequireApiKey:(Boolean)->Unit) {
     Text("设置",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
     Card(Modifier.fillMaxWidth().padding(top=14.dp)) {
         Column(Modifier.padding(16.dp)) {
@@ -311,12 +320,22 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
                 Switch(checked=dark,onCheckedChange=onDark)
             }
             HorizontalDivider()
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("本机 API Key 验证")
+                    Text(if(requireApiKey)"请求需要 Bearer Key" else "本机请求无需密钥",
+                        color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked=requireApiKey,onCheckedChange=onRequireApiKey)
+            }
+            HorizontalDivider()
             Text("服务端口：8020",Modifier.padding(top=12.dp))
-            Text("默认仅监听 127.0.0.1",color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("默认仅监听 127.0.0.1。关闭 Key 仅建议在本机回环使用。",
+                color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     Spacer(Modifier.height(12.dp))
-    InfoCard("安全","本机访问 + Bearer Key","公网和局域网访问默认关闭")
+    InfoCard("安全","本机访问 + 可选 Bearer Key","公网和局域网访问默认关闭")
     InfoCard("日志","基础诊断","不记录聊天正文和凭证")
 }
 
