@@ -82,8 +82,24 @@ private fun GatewayApp(onStart:()->Unit,onStop:()->Unit,onSignIn:()->Unit,onDisc
             delay(700)
         }
     }
-    val scheme=if(dark) darkColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF36B98A),background=androidx.compose.ui.graphics.Color(0xFF101319),surface=androidx.compose.ui.graphics.Color(0xFF1B222B))
-        else lightColorScheme(primary=androidx.compose.ui.graphics.Color(0xFF168B68))
+    val scheme=if(dark) darkColorScheme(
+        primary=androidx.compose.ui.graphics.Color(0xFF55C9A0),
+        onPrimary=androidx.compose.ui.graphics.Color(0xFF06251B),
+        primaryContainer=androidx.compose.ui.graphics.Color(0xFF174C3C),
+        onPrimaryContainer=androidx.compose.ui.graphics.Color(0xFFD2F7E8),
+        background=androidx.compose.ui.graphics.Color(0xFF101419),
+        surface=androidx.compose.ui.graphics.Color(0xFF191F26),
+        surfaceVariant=androidx.compose.ui.graphics.Color(0xFF252D36),
+        outline=androidx.compose.ui.graphics.Color(0xFF46515C)
+    ) else lightColorScheme(
+        primary=androidx.compose.ui.graphics.Color(0xFF167B5D),
+        onPrimary=androidx.compose.ui.graphics.Color.White,
+        primaryContainer=androidx.compose.ui.graphics.Color(0xFFD0F1E3),
+        onPrimaryContainer=androidx.compose.ui.graphics.Color(0xFF073B2A),
+        background=androidx.compose.ui.graphics.Color(0xFFF6F8F7),
+        surface=androidx.compose.ui.graphics.Color(0xFFFFFFFF),
+        surfaceVariant=androidx.compose.ui.graphics.Color(0xFFE9EFEC)
+    )
     MaterialTheme(colorScheme=scheme) {
         Scaffold(containerColor=MaterialTheme.colorScheme.background,bottomBar={
             NavigationBar {
